@@ -16,7 +16,7 @@ The pool waits once on the same account for short temporary rate limits. Longer 
 
 Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. In the account menu, **Set proxy…** → **Проверить соединение** tests the saved or entered address. Use `bb pool account proxy-check <id> [--proxy-stdin]` from the CLI. Nested BB servers can use the parent pool.
 
-Choose the rotation policy above the account list in **Режим ротации** or with `bb pool rotation <weekly|sequential>`.
+Choose the rotation policy under **Advanced** → **Режим ротации** or with `bb pool rotation <weekly|sequential>`.
 
 Open the composer’s + menu and select "Аккаунт". The menu groups pool accounts by provider. A different provider uses BB’s model selection and continues in a new thread through its native handoff. In a new thread, enter the prompt first and send it from the account picker. In an existing thread, choosing an account saves it for the next request. Auto prefers the lowest observed weekly usage for new conversations. CLI: `bb pool thread choose <thread-id> <account-id|auto>`.
 

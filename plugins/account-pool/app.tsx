@@ -1387,40 +1387,6 @@ function AccountPoolSettings() {
             {error}
           </div>
         )}
-        <div className="rounded-lg border border-border px-4">
-          <ConfigFieldRow
-            label="Режим ротации"
-            description="Как выбирать аккаунт в режиме Авто для новых диалогов Codex и Claude. Текущий диалог сохраняет привязку к аккаунту."
-            error={null}
-          >
-            <Select
-              disabled={
-                status === null ||
-                statusIsCached ||
-                pending.has("rotation-mode")
-              }
-              value={status?.rotationMode ?? "weekly"}
-              onValueChange={(value) =>
-                void run("rotation-mode", async () => {
-                  await rpc.call(
-                    "routing.setRotationMode",
-                    rotationModeSchema.parse(value),
-                  );
-                })
-              }
-            >
-              <SelectTrigger aria-label="Режим ротации" className="h-8 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="weekly">
-                  Наименьший недельный расход
-                </SelectItem>
-                <SelectItem value="sequential">По приоритету</SelectItem>
-              </SelectContent>
-            </Select>
-          </ConfigFieldRow>
-        </div>
         {status !== null && !statusIsCached && accounts.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-5 py-6 text-center">
             <h2 className="text-sm font-semibold text-foreground">
@@ -1552,6 +1518,41 @@ function AccountPoolSettings() {
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="divide-y divide-border border-t border-border">
+              <ConfigFieldRow
+                label="Режим ротации"
+                description="Как выбирать аккаунт в режиме Авто для новых диалогов Codex и Claude. Текущий диалог сохраняет привязку к аккаунту."
+                error={null}
+              >
+                <Select
+                  disabled={
+                    status === null ||
+                    statusIsCached ||
+                    pending.has("rotation-mode")
+                  }
+                  value={status?.rotationMode ?? "weekly"}
+                  onValueChange={(value) =>
+                    void run("rotation-mode", async () => {
+                      await rpc.call(
+                        "routing.setRotationMode",
+                        rotationModeSchema.parse(value),
+                      );
+                    })
+                  }
+                >
+                  <SelectTrigger
+                    aria-label="Режим ротации"
+                    className="h-8 w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectItem value="weekly">
+                      Наименьший недельный расход
+                    </SelectItem>
+                    <SelectItem value="sequential">По приоритету</SelectItem>
+                  </SelectContent>
+                </Select>
+              </ConfigFieldRow>
               <ConfigFieldRow
                 label="Anthropic upstream base URL"
                 description="QA override for Anthropic traffic."

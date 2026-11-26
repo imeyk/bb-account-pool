@@ -1325,7 +1325,7 @@ Before rolling back, remove per-account proxies with
 | `anthropicUpstreamBaseUrl` | `https://api.anthropic.com`             | Upstream for Claude traffic; only for tests and QA with a fake upstream                                                                            |
 | `codexUpstreamBaseUrl`     | `https://chatgpt.com/backend-api/codex` | Upstream for Codex traffic; only for tests and QA with a fake upstream                                                                             |
 
-The plugin settings show **Режим ротации** above the account lists. `bb pool rotation weekly` (default) prefers the lowest known weekly usage among eligible accounts for a new automatic conversation. `bb pool rotation sequential` uses the current account and advances by priority on failover. Manual selections and existing conversation pins take precedence. `bb pool rotation` shows the saved mode.
+The plugin settings show **Режим ротации** under **Advanced**. `bb pool rotation weekly` (default) prefers the lowest known weekly usage among eligible accounts for a new automatic conversation. `bb pool rotation sequential` uses the current account and advances by priority on failover. Manual selections and existing conversation pins take precedence. `bb pool rotation` shows the saved mode.
 
 Inspect and change the settings in the table with `bb pool config` and
 `bb pool config set <key> <value>`. Values stored through `bb.settings` by

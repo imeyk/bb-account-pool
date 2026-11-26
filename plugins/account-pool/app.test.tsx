@@ -750,7 +750,11 @@ describe("Account Pool settings", () => {
     const slot = render([account()], {
       "config.set": () => nextConfig,
     });
+    expect(slot.queryByRole("combobox", { name: "Режим ротации" })).toBeNull();
     fireEvent.click(await slot.findByRole("button", { name: "Advanced" }));
+    expect(
+      await slot.findByRole("combobox", { name: "Режим ротации" }),
+    ).toBeTruthy();
     const anthropic = await slot.findByLabelText("Anthropic upstream base URL");
     if (!(anthropic instanceof HTMLInputElement)) {
       throw new Error("Expected the Anthropic config field to be an input.");

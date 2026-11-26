@@ -118,7 +118,7 @@ inspect the full routing configuration and
 `bb pool config set <key> <value>` to update one value. The upstream URL keys
 are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
 
-Use `bb pool rotation weekly` (default) to prefer the lowest observed weekly usage within the eligible accounts of the requested provider. Known current weekly windows come first. Ties or missing data use the sequential order. Manual choices and conversation pins take precedence. Open **Режим ротации** in Account Pooler settings or run `bb pool rotation` to inspect the mode.
+Use `bb pool rotation weekly` (default) to prefer the lowest observed weekly usage within the eligible accounts of the requested provider. Known current weekly windows come first. Ties or missing data use the sequential order. Manual choices and conversation pins take precedence. Open **Advanced** → **Режим ротации** in Account Pooler settings or run `bb pool rotation` to inspect the mode.
 
 With `bb pool rotation sequential`, lower priority numbers come first, with ties
 following the order accounts were added. New conversations use the current
