@@ -500,6 +500,51 @@ describe("Account Pool config schema", () => {
 });
 
 describe("Account Pool plugin", () => {
+  it("checks a draft or saved proxy against the provider without account credentials or a direct fallback", async () => {
+    const saved = "http://proxy.invalid:3128";
+    const draft = "socks5://user:secret@proxy.invalid:1080";
+    const requests: string[] = [];
+    const { host, account } = await createFixture({
+      upstreamUrl: "https://upstream.invalid",
+      options: {
+        fetchVia: (proxy) => async (input, init) => {
+          if (init?.method !== "HEAD") return Response.json({});
+          requests.push(String(proxy));
+          expect(String(input)).toBe("https://api.anthropic.com/v1/models");
+          expect(init.headers).toBeUndefined();
+          expect(init.redirect).toBe("manual");
+          expect(init.signal).toBeTruthy();
+          if (proxy === draft) throw new Error(draft);
+          return new Response(null, { status: 401 });
+        },
+      },
+    });
+    const harness = host.harness.behavior;
+    const check = () =>
+      harness.callRpc("account.checkProxy", { id: account.id });
+    expect(await check()).toMatchObject({ connected: false, status: null });
+    expect(requests).toEqual([]);
+    await harness.callRpc("account.setProxy", { id: account.id, proxy: saved });
+    const failed = await harness.callRpc("account.checkProxy", {
+      id: account.id,
+      proxy: draft,
+    });
+    expect(failed).toMatchObject({ connected: false, status: null });
+    expect(JSON.stringify(failed)).not.toContain("secret");
+    const result = await harness.runCli([
+      "account",
+      "proxy-check",
+      account.id,
+      "--json",
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      connected: true,
+      status: 401,
+    });
+    expect(requests).toEqual([draft, saved]);
+  });
+
   it("sets an account proxy through RPC and the materialized CLI stdin option, then removes it with --off", async () => {
     const proxy = "https://user:pass@proxy.invalid:3128";
     const { host, account } = await createFixture({
@@ -1108,6 +1153,14 @@ describe("Account Pool plugin", () => {
       "chatgpt-account",
       "second",
     ]);
+    const sequential = await rpc.runCli(["rotation", "sequential"]);
+    expect(sequential.exitCode).toBe(0);
+    expect(await call("four")).toBe(200);
+    expect(accountsSeen.at(-1)).toBe("chatgpt-account");
+    await rpc.callRpc("routing.setRotationMode", "weekly");
+    expect((await rpc.runCli(["rotation"])).stdout.trim()).toBe("weekly");
+    expect(await call("five")).toBe(200);
+    expect(accountsSeen.at(-1)).toBe("second");
     await choose("one", second.id);
     await rpc.callRpc("account.disable", { id: second.id });
     expect(await dispatch(firstMessage(second.id))).toMatchObject({
@@ -1116,7 +1169,7 @@ describe("Account Pool plugin", () => {
     expect(await call("one")).toBe(503);
     await rpc.callRpc("account.disable", { id: fixture.account.id });
     expect(await call("one")).toBe(503);
-    expect(accountsSeen).toHaveLength(5);
+    expect(accountsSeen).toHaveLength(7);
   });
 
   it("refreshes and routes Codex HTTP sessions by provider", async () => {

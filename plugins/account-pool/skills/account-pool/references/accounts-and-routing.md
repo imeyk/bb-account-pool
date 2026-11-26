@@ -17,6 +17,8 @@ bb pool account disable <id>
 bb pool account priority <id> <n>
 bb pool account reorder <claude|codex> <id>...
 bb pool account refresh <id>
+bb pool account proxy-check <id> [--proxy-stdin]
+bb pool rotation [weekly|sequential]
 bb pool status [--json]
 bb pool routing <claude|codex> [--off]
 bb pool config
@@ -25,6 +27,8 @@ bb pool parent [proxy|isolate]
 bb pool token rotate --machine <id-or-name>
 bb pool bypass <thread-id> [--off]
 ```
+
+In the account actions menu, open **Set proxy…** and select **Проверить соединение**. A blank field checks the saved address. Enter a replacement to check it before saving. `bb pool account proxy-check <id>` and its `--proxy-stdin` option perform the same check. HTTP status and elapsed time describe an unauthenticated HTTPS connection to the provider. A failed check exits with code 1.
 
 Every command accepts `--json` and `--help`. `bb pool --help` lists the
 commands; `bb pool <command> --help` prints that command's arguments, options,
@@ -114,7 +118,9 @@ inspect the full routing configuration and
 `bb pool config set <key> <value>` to update one value. The upstream URL keys
 are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
 
-Accounts run sequentially per provider: lower priority numbers first, with ties
+Use `bb pool rotation weekly` (default) to prefer the lowest observed weekly usage within the eligible accounts of the requested provider. Known current weekly windows come first. Ties or missing data use the sequential order. Manual choices and conversation pins take precedence. Open **Режим ротации** in Account Pooler settings or run `bb pool rotation` to inspect the mode.
+
+With `bb pool rotation sequential`, lower priority numbers come first, with ties
 following the order accounts were added. New conversations use the current
 account until it reaches the switch threshold or fails; the pool then advances
 to the next eligible account and wraps at the end. It keeps using that fallback

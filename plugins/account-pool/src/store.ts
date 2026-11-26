@@ -21,6 +21,8 @@ import {
   type AccountQuota,
   type AccountSecret,
   type HubTokenSummary,
+  rotationModeSchema,
+  type RotationMode,
   type PoolProvider,
 } from "./contracts.js";
 
@@ -705,6 +707,16 @@ export class RoutingStore {
     private readonly kv: PluginKvStorage,
     private readonly now: () => number = Date.now,
   ) {}
+
+  async rotationMode(): Promise<RotationMode> {
+    return rotationModeSchema.parse(
+      (await this.kv.get("routing.rotationMode")) ?? "weekly",
+    );
+  }
+
+  async setRotationMode(mode: RotationMode): Promise<void> {
+    await this.kv.set("routing.rotationMode", mode);
+  }
 
   async threadChoice(threadId: string): Promise<string | null> {
     return z

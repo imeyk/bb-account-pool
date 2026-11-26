@@ -13,6 +13,7 @@ import {
   type ModelFamily,
   type PoolProvider,
   type PoolStatus,
+  type RotationMode,
 } from "./contracts.js";
 import { createClaudeAdapter } from "./claude-adapter.js";
 import {
@@ -86,6 +87,7 @@ interface HubOptions {
   now: () => number;
   drainTimeoutMs: number;
   threadChoice?: (threadId: string) => Promise<string | null>;
+  rotationMode: () => Promise<RotationMode>;
   getParentRoute: () => ParentPool | null;
   onAccountsChanged: () => void;
   onUpstreamError: (provider: PoolProvider, error: unknown) => void;
@@ -430,7 +432,9 @@ export class AccountPoolHub {
     }
   }
 
-  async status(): Promise<Omit<PoolStatus, "routing" | "parent">> {
+  async status(): Promise<
+    Omit<PoolStatus, "rotationMode" | "routing" | "parent">
+  > {
     const now = this.options.now();
     const accounts = (await this.options.accounts.list()).sort(
       (left, right) => left.priority - right.priority,
@@ -516,6 +520,8 @@ export class AccountPoolHub {
         .filter((account) => !choice || account.id === choice)
         .map((account) => account.id),
     );
+    const preferWeekly =
+      !choice && (await this.options.rotationMode()) === "weekly";
     const parsed = adapter.parseRequest(body, request.headers);
     const family = parsed.family;
     const affinityKey =
@@ -539,7 +545,7 @@ export class AccountPoolHub {
           previousAccountId,
           routing,
           signal,
-          adapter.provider === "codex" && threadId !== null && !choice,
+          preferWeekly,
           Boolean(choice),
         );
         if (
@@ -1068,12 +1074,14 @@ export class AccountPoolHub {
       unattempted.includes(activeAccount)
         ? activeAccount
         : next;
-    const leastUsed = preferWeekly
-      ? candidates.reduce<typeof preferred>(
-          (best, item) => (!best || weekly(item) < weekly(best) ? item : best),
-          preferred,
-        )
-      : preferred;
+    const leastUsed =
+      preferWeekly && (!preferred || candidates.includes(preferred))
+        ? candidates.reduce<typeof preferred>(
+            (best, item) =>
+              !best || weekly(item) < weekly(best) ? item : best,
+            preferred,
+          )
+        : preferred;
     const selected =
       bound !== undefined && isUnattempted(bound)
         ? bound
@@ -1609,6 +1617,7 @@ export function createHub(options: {
   drainTimeoutMs?: number;
   maxAffinityBindings?: number;
   threadChoice?: (threadId: string) => Promise<string | null>;
+  rotationMode: () => Promise<RotationMode>;
   getParentRoute?: () => ParentPool | null;
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
@@ -1643,6 +1652,7 @@ export function createHub(options: {
     fetchFor: options.fetchFor ?? (async () => options.fetch ?? fetch),
     now: options.now ?? Date.now,
     drainTimeoutMs: options.drainTimeoutMs ?? 60_000,
+    rotationMode: options.rotationMode,
     threadChoice: options.threadChoice,
     getParentRoute: options.getParentRoute ?? (() => null),
     onAccountsChanged: options.onAccountsChanged ?? (() => {}),

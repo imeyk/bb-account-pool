@@ -82,6 +82,9 @@ const switchThresholdSchema = z
   .positive("Must be greater than 0.")
   .max(1, "Must be at most 1.");
 
+export const rotationModeSchema = z.enum(["weekly", "sequential"]);
+export type RotationMode = z.infer<typeof rotationModeSchema>;
+
 export const parentModeSchema = z.enum(["proxy", "isolate"]);
 
 export const accountPoolConfigSchema = z
@@ -312,6 +315,7 @@ export const statusSchema = z
     accepting: z.boolean(),
     hosts: z.array(hubTokenSummarySchema),
     accounts: z.array(accountSummarySchema),
+    rotationMode: rotationModeSchema.default("weekly"),
     routing: z.object({ claude: z.boolean(), codex: z.boolean() }).strict(),
     parent: z
       .object({
@@ -409,6 +413,19 @@ export const accountIdInputSchema = z
 export const accountSetProxyInputSchema = accountIdInputSchema.extend({
   proxy: proxyUrlSchema.nullable(),
 });
+
+export const proxyCheckInputSchema = accountIdInputSchema.extend({
+  proxy: proxyUrlSchema.optional(),
+});
+export const proxyCheckResultSchema = z
+  .object({
+    connected: z.boolean(),
+    message: z.string(),
+    status: z.number().int().nullable(),
+    elapsedMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ProxyCheckResult = z.infer<typeof proxyCheckResultSchema>;
 
 export const accountPriorityInputSchema = z
   .object({ accountId: z.string().uuid(), priority: z.number().int() })

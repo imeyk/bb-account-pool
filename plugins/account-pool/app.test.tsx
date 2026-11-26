@@ -115,6 +115,7 @@ function status(accounts: AccountSummary[] = [account()]): PoolStatus {
       { hostId: "host-one", hostName: "bee", mintedAt: 1, lastUsedAt: 2 },
     ],
     accounts,
+    rotationMode: "weekly",
     routing: { claude: true, codex: true },
     parent: null,
   };
@@ -525,7 +526,15 @@ describe("Account Pool settings", () => {
     const current = account({
       proxy: { scheme: "socks5", host: "proxy.invalid:1080" },
     });
-    const slot = render([current], { "account.setProxy": () => current });
+    const slot = render([current], {
+      "account.setProxy": () => current,
+      "account.checkProxy": () => ({
+        connected: true,
+        status: 403,
+        elapsedMs: 15,
+        message: "Ответ получен.",
+      }),
+    });
     fireEvent.click(
       await slot.findByRole("button", {
         name: "Open person@example.com details",
@@ -543,8 +552,21 @@ describe("Account Pool settings", () => {
       "placeholder",
       "http://, https:// or socks5://",
     );
+    fireEvent.click(slot.getByRole("button", { name: "Проверить соединение" }));
+    expect(await slot.findByText(/Ответ получен.*HTTP 403/u)).toBeTruthy();
+    expect(slot.rpcCalls).toContainEqual({
+      method: "account.checkProxy",
+      input: { id: current.id },
+    });
     const proxy = "http://user:pass@proxy.invalid:8080";
     fireEvent.change(input, { target: { value: proxy } });
+    expect(slot.queryByText(/Ответ получен/u)).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Проверить соединение" }));
+    expect(await slot.findByText(/Ответ получен.*HTTP 403/u)).toBeTruthy();
+    expect(slot.rpcCalls).toContainEqual({
+      method: "account.checkProxy",
+      input: { id: current.id, proxy },
+    });
     fireEvent.click(slot.getByRole("button", { name: "Save" }));
     expect(slot.rpcCalls).toContainEqual({
       method: "account.setProxy",

@@ -14,7 +14,9 @@ The hub serves Anthropic Messages and OpenAI Responses endpoints. Routed provide
 
 The pool waits once on the same account for short temporary rate limits. Longer holds return Retry-After for pinned conversations while new conversations can advance. A model-family limit detours requests for that family without moving the session’s main pin or the provider cursor. Server, overload and connection errors retry a pinned account twice with backoff before failing over. The pool commits a new account after a successful response; failing everywhere keeps the old binding. The current account and pins survive hub restarts; pins expire after 30 idle minutes, and the 4,096 most recent are kept.
 
-Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. Nested BB servers can use the parent pool.
+Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. In the account menu, **Set proxy…** → **Проверить соединение** tests the saved or entered address. Use `bb pool account proxy-check <id> [--proxy-stdin]` from the CLI. Nested BB servers can use the parent pool.
+
+Choose the rotation policy above the account list in **Режим ротации** or with `bb pool rotation <weekly|sequential>`.
 
 Open the composer’s + menu and select "Аккаунт". The menu groups pool accounts by provider. A different provider uses BB’s model selection and continues in a new thread through its native handoff. In a new thread, enter the prompt first and send it from the account picker. In an existing thread, choosing an account saves it for the next request. Auto prefers the lowest observed weekly usage for new conversations. CLI: `bb pool thread choose <thread-id> <account-id|auto>`.
 

@@ -6,10 +6,13 @@ import type {
   HubTokenSummary,
   LoginTarget,
   PoolProvider,
+  ProxyCheckResult,
+  RotationMode,
   PoolStatus,
   RoutedThreadStatus,
 } from "./contracts.js";
 import type { AccountPoolHub } from "./hub.js";
+import { checkProxyConnection } from "./upstream-transport.js";
 import type {
   AccountStore,
   HubTokenStore,
@@ -84,6 +87,7 @@ export class PoolOperations {
     private readonly parentStatus: () => Promise<
       PoolStatus["parent"]
     > = async () => null,
+    private readonly probeFetchVia?: (proxy: string) => typeof fetch,
   ) {}
 
   async add(input: AccountAddInput): Promise<Account> {
@@ -268,6 +272,30 @@ export class PoolOperations {
     return (await this.list()).find((account) => account.id === id) ?? null;
   }
 
+  async checkProxy(id: string, draft?: string): Promise<ProxyCheckResult> {
+    const account = await this.accounts.get(id);
+    if (account === null) throw new Error("Аккаунт не найден.");
+    const proxy = draft ?? (await this.accounts.readAccountProxy(id));
+    if (proxy === null) {
+      return {
+        connected: false,
+        status: null,
+        elapsedMs: 0,
+        message: "У аккаунта не задан прокси.",
+      };
+    }
+    return checkProxyConnection(account.provider, proxy, this.probeFetchVia);
+  }
+
+  rotationMode(): Promise<RotationMode> {
+    return this.routing.rotationMode();
+  }
+
+  async setRotationMode(mode: RotationMode): Promise<void> {
+    await this.routing.setRotationMode(mode);
+    this.onAccountsChanged();
+  }
+
   async setPriority(id: string, priority: number): Promise<Account | null> {
     const account = await this.accounts.setPriority(id, priority);
     if (account !== null) this.onAccountsChanged();
@@ -320,6 +348,7 @@ export class PoolOperations {
             ? null
             : (hostNames.get(account.lastUsedHostId) ?? null),
       })),
+      rotationMode: await this.rotationMode(),
       routing: { claude, codex },
       parent: await this.parentStatus(),
     };

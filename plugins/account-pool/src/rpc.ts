@@ -9,6 +9,9 @@ import {
   accountReorderInputSchema,
   accountSchema,
   accountSetProxyInputSchema,
+  proxyCheckInputSchema,
+  proxyCheckResultSchema,
+  rotationModeSchema,
   accountSummarySchema,
   bypassInputSchema,
   codexLoginCancelSchema,
@@ -62,6 +65,14 @@ export const accountPoolRpcContract = defineRpcContract({
   "account.disable": {
     input: accountIdInputSchema,
     output: z.object({ account: accountSchema.nullable() }).strict(),
+  },
+  "routing.setRotationMode": {
+    input: rotationModeSchema,
+    output: z.null(),
+  },
+  "account.checkProxy": {
+    input: proxyCheckInputSchema,
+    output: proxyCheckResultSchema,
   },
   "account.setProxy": {
     input: accountSetProxyInputSchema,
@@ -152,6 +163,11 @@ export function createRpcHandlers(
     "account.disable": async ({ id }) => ({
       account: await operations.disable(id),
     }),
+    "routing.setRotationMode": async (mode) => {
+      await operations.setRotationMode(mode);
+      return null;
+    },
+    "account.checkProxy": ({ id, proxy }) => operations.checkProxy(id, proxy),
     "account.setProxy": ({ id, proxy }) => operations.setProxy(id, proxy),
     "account.setPriority": async ({ accountId, priority }) => ({
       account: await operations.setPriority(accountId, priority),

@@ -180,6 +180,7 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
+      rotationMode: () => routing.rotationMode(),
       threadChoice: (id) => routing.threadChoice(id),
       onUpstreamError: (provider, error) =>
         bb.log.warn(
@@ -235,6 +236,7 @@ export function createAccountPoolPlugin(
       () => bb.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
       (accountId) => hub.refreshUsage(accountId, true),
       parentStatus,
+      options.fetchVia,
     );
     const fetchForTarget = async (
       provider: PoolProvider,

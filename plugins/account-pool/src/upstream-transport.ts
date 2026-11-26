@@ -5,6 +5,63 @@ import {
   type Dispatcher,
 } from "undici";
 
+import type { PoolProvider, ProxyCheckResult } from "./contracts.js";
+
+export async function checkProxyConnection(
+  provider: PoolProvider,
+  proxy: string,
+  fetchVia?: (proxy: string) => typeof fetch,
+): Promise<ProxyCheckResult> {
+  const target =
+    provider === "codex"
+      ? "https://chatgpt.com/backend-api/codex/models"
+      : "https://api.anthropic.com/v1/models";
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  const transport = fetchVia ? null : createUpstreamTransport();
+  const signal = AbortSignal.timeout(10_000);
+  try {
+    const send = (fetchVia ?? transport!.fetchVia)(proxy);
+    const response = await send(target, {
+      method: "HEAD",
+      redirect: "manual",
+      signal,
+    });
+    const { status } = response;
+    await response.body?.cancel();
+    return {
+      connected: status !== 407,
+      status,
+      elapsedMs: elapsed(),
+      message:
+        status === 407
+          ? "Прокси отклонил авторизацию."
+          : `Получен ответ от ${new URL(target).hostname} через прокси.`,
+    };
+  } catch (error) {
+    const code = transportErrorCode(error);
+    if (code === "PROXY_AUTH_REQUIRED") {
+      return {
+        connected: false,
+        status: 407,
+        elapsedMs: elapsed(),
+        message: "Прокси отклонил авторизацию.",
+      };
+    }
+    const message =
+      signal.aborted || code.includes("TIMEOUT") || code === "ETIMEDOUT"
+        ? "Истекло время ожидания соединения."
+        : code === "ECONNREFUSED"
+          ? "Прокси отклонил соединение."
+          : code === "ENOTFOUND" || code === "EAI_AGAIN"
+            ? "Не удалось определить адрес сервера."
+            : "Соединение не установлено. Проверьте адрес и данные доступа к прокси.";
+    return { connected: false, status: null, elapsedMs: elapsed(), message };
+  } finally {
+    await transport?.destroy();
+  }
+}
+
 function fetchWithDispatcher(dispatcher: Dispatcher): typeof fetch {
   return (input, init) => {
     const options = { ...init, dispatcher };
@@ -90,6 +147,7 @@ const TRANSPORT_CODES = new Set([
   "UND_ERR_BODY_TIMEOUT",
   "UND_ERR_SOCKET",
   "UND_ERR_PRX_TLS",
+  "PROXY_AUTH_REQUIRED",
   "UND_ERR_ABORTED",
   "ECONNRESET",
   "ECONNREFUSED",
@@ -101,6 +159,11 @@ const TRANSPORT_CODES = new Set([
 export function transportErrorCode(error: unknown): string {
   let cause = error;
   for (let depth = 0; depth < 6 && cause instanceof Error; depth++) {
+    if (
+      cause.message === "Proxy response (407) !== 200 when HTTP Tunneling" ||
+      cause.message === "Proxy Authentication Required (407)"
+    )
+      return "PROXY_AUTH_REQUIRED";
     if (
       "code" in cause &&
       typeof cause.code === "string" &&

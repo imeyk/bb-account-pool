@@ -58,6 +58,13 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ResourceRowDetailChevron } from "@/components/ui/resource-list";
 import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type {
   AccountSummary,
   AccountPoolConfig,
@@ -70,6 +77,7 @@ import type {
   PoolAvailability,
   PoolProvider,
   PoolStatus,
+  ProxyCheckResult,
 } from "./src/contracts.js";
 import type { accountPoolRpcContract } from "./src/rpc.js";
 import type { OAuthLoginStart } from "./src/oauth-login.js";
@@ -79,6 +87,7 @@ import {
   limitWindowSlotSchema,
   modelFamilySchema,
   proxyUrlSchema,
+  rotationModeSchema,
   statusSchema,
 } from "./src/contracts.js";
 import { blockingResetAt } from "./src/quota.js";
@@ -888,6 +897,75 @@ function DialogFrame({
   );
 }
 
+function ProxyCheck({
+  account,
+  draft,
+}: {
+  account: AccountSummary;
+  draft: string;
+}) {
+  const rpc = useRpc<typeof accountPoolRpcContract>();
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<ProxyCheckResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const address = draft.trim();
+  const available = address
+    ? proxyUrlSchema.safeParse(address).success
+    : Boolean(account.proxy);
+  async function check() {
+    setChecking(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(
+        await rpc.call("account.checkProxy", {
+          id: account.id,
+          ...(address ? { proxy: address } : {}),
+        }),
+      );
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <div className="space-y-2">
+      {account.proxy ? (
+        <p className="break-all text-xs text-muted-foreground">
+          Сохранённый прокси: {account.proxy.scheme}://{account.proxy.host}
+        </p>
+      ) : null}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!available || checking}
+        onClick={() => void check()}
+      >
+        {checking ? "Проверяется соединение…" : "Проверить соединение"}
+      </Button>
+      <p
+        role="status"
+        className={cn(
+          "text-xs",
+          error || result?.connected === false
+            ? "text-destructive-text"
+            : "text-muted-foreground",
+        )}
+      >
+        {error ??
+          (result
+            ? `${result.message} ${result.status === null ? "" : `HTTP ${result.status}. `}${result.elapsedMs} мс.`
+            : address
+              ? "Проверяется введённый адрес без сохранения."
+              : account.proxy
+                ? "Для проверки будет использован сохранённый адрес."
+                : "Введите адрес прокси для проверки.")}
+      </p>
+    </div>
+  );
+}
+
 function ConfigFieldRow({
   label,
   description,
@@ -1309,6 +1387,40 @@ function AccountPoolSettings() {
             {error}
           </div>
         )}
+        <div className="rounded-lg border border-border px-4">
+          <ConfigFieldRow
+            label="Режим ротации"
+            description="Как выбирать аккаунт в режиме Авто для новых диалогов Codex и Claude. Текущий диалог сохраняет привязку к аккаунту."
+            error={null}
+          >
+            <Select
+              disabled={
+                status === null ||
+                statusIsCached ||
+                pending.has("rotation-mode")
+              }
+              value={status?.rotationMode ?? "weekly"}
+              onValueChange={(value) =>
+                void run("rotation-mode", async () => {
+                  await rpc.call(
+                    "routing.setRotationMode",
+                    rotationModeSchema.parse(value),
+                  );
+                })
+              }
+            >
+              <SelectTrigger aria-label="Режим ротации" className="h-8 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="weekly">
+                  Наименьший недельный расход
+                </SelectItem>
+                <SelectItem value="sequential">По приоритету</SelectItem>
+              </SelectContent>
+            </Select>
+          </ConfigFieldRow>
+        </div>
         {status !== null && !statusIsCached && accounts.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-5 py-6 text-center">
             <h2 className="text-sm font-semibold text-foreground">
@@ -1636,6 +1748,15 @@ function AccountPoolSettings() {
             }
           >
             <ProxyInput value={proxy} onChange={setProxy} />
+            <ProxyCheck
+              key={JSON.stringify([
+                selectedAccount.id,
+                selectedAccount.proxy,
+                proxy,
+              ])}
+              account={selectedAccount}
+              draft={proxy}
+            />
             {error === null ? null : (
               <p role="alert" className="text-sm text-destructive">
                 {error}
