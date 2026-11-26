@@ -998,8 +998,13 @@ const countryNames = new Intl.DisplayNames(["ru"], {
 
 const flagImages: Readonly<Record<string, string>> = countryFlagImages;
 
-function ProxyCountryFlag({ id }: { id: string }) {
-  const country = useProxyExit(id)?.country;
+function CountryFlag({
+  country,
+  decorative = false,
+}: {
+  country?: string;
+  decorative?: boolean;
+}) {
   if (!country || !/^[A-Z]{2}$/.test(country) || country === "ZZ") return null;
   const name = countryNames.of(country);
   if (!name) return null;
@@ -1012,19 +1017,34 @@ function ProxyCountryFlag({ id }: { id: string }) {
       width={16}
       height={12}
       className="shrink-0"
-      alt={label}
+      alt={decorative ? "" : label}
       title={label}
     />
   );
+}
+
+function ProxyCountryFlag({ id }: { id: string }) {
+  const exit = useProxyExit(id);
+  return <CountryFlag country={exit?.country} />;
 }
 
 function ProxyLocation({ id, fallback }: { id: string; fallback: string }) {
   const exit = useProxyExit(id);
   return (
     <span className="break-all">
-      {exit
-        ? `Прокси · ${countryNames.of(exit.country) ?? exit.country} · ${exit.ip}`
-        : `Прокси · ${fallback} · ${exit === undefined ? "проверяется" : "выходной IP неизвестен"}`}
+      {exit ? (
+        <>
+          Прокси ·{" "}
+          <span className="inline-flex items-center gap-1 align-middle">
+            <CountryFlag country={exit.country} decorative />
+            {countryNames.of(exit.country) ?? exit.country}
+          </span>
+          {" · "}
+          {exit.ip}
+        </>
+      ) : (
+        `Прокси · ${fallback} · ${exit === undefined ? "проверяется" : "выходной IP неизвестен"}`
+      )}
     </span>
   );
 }

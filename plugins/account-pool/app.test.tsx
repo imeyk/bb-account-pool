@@ -566,6 +566,16 @@ describe("Account Pool settings", () => {
         message: "Ответ получен.",
       }),
     });
+    const country = await slot.findByText("Нидерланды");
+    expect(country.querySelector("img")?.getAttribute("src")).toMatch(
+      /^data:image\/png;base64,/,
+    );
+    expect(country.parentElement?.textContent).toBe(
+      "Прокси · Нидерланды · 192.0.2.1",
+    );
+    expect(
+      slot.rpcCalls.filter((call) => call.method === "account.proxyExit"),
+    ).toHaveLength(1);
     fireEvent.click(
       await slot.findByRole("button", {
         name: "Open person@example.com details",
