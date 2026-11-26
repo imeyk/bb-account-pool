@@ -190,14 +190,15 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
   const flag = await slot.findByRole("img", {
     name: "Страна прокси: Германия",
   });
-  expect(flag.textContent).toBe("🇩🇪");
+  expect(flag.tagName).toBe("IMG");
+  expect(flag.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
   expect(flag.closest("button")).toBe(
     slot.getByRole("button", { name: /22%/ }),
   );
   expect(
     slot
       .getByRole("button", { name: "Direct account" })
-      .querySelector('[role="img"]'),
+      .querySelector('img[alt^="Страна прокси"]'),
   ).toBeNull();
   expect(
     slot.rpcCalls.filter((call) => call.method === "account.proxyExit"),

@@ -86,6 +86,7 @@ import type {
 import type { accountPoolRpcContract } from "./src/rpc.js";
 import type { OAuthLoginStart } from "./src/oauth-login.js";
 import type { CodexDeviceLoginStart } from "./src/codex-device-login.js";
+import countryFlagImages from "./src/flags/countries.json";
 import {
   DEFAULT_ACCOUNT_POOL_CONFIG,
   limitWindowSlotSchema,
@@ -995,19 +996,25 @@ const countryNames = new Intl.DisplayNames(["ru"], {
   fallback: "none",
 });
 
+const flagImages: Readonly<Record<string, string>> = countryFlagImages;
+
 function ProxyCountryFlag({ id }: { id: string }) {
   const country = useProxyExit(id)?.country;
   if (!country || !/^[A-Z]{2}$/.test(country) || country === "ZZ") return null;
   const name = countryNames.of(country);
   if (!name) return null;
-  const flag = String.fromCodePoint(
-    ...Array.from(country, (letter) => 0x1f1e6 + letter.charCodeAt(0) - 65),
-  );
+  const src = flagImages[country];
+  if (!src) return null;
   const label = `Страна прокси: ${name}`;
   return (
-    <span className="shrink-0" role="img" aria-label={label} title={label}>
-      {flag}
-    </span>
+    <img
+      src={src}
+      width={16}
+      height={12}
+      className="shrink-0"
+      alt={label}
+      title={label}
+    />
   );
 }
 
