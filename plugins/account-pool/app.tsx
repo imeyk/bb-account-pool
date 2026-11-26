@@ -25,6 +25,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   definePluginApp,
+  experimental_ProviderIcon as ProviderIcon,
+  experimental_useProviders,
   experimental_copyToClipboard,
   useBbNavigate,
   useComposer,
@@ -297,13 +299,46 @@ function SettingsBadge({ children }: { children: ReactNode }) {
   );
 }
 
+function agentProviderId(provider: string): string {
+  return provider === "claude" ? "claude-code" : provider;
+}
+
+function ProviderLabel({
+  provider,
+  title,
+}: {
+  provider: PoolProvider;
+  title?: string;
+}) {
+  const { providers } = experimental_useProviders();
+  const id = agentProviderId(provider);
+  const entry = providers.find((item) => item.id === id);
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <ProviderIcon
+        providerKind="agent"
+        provider={entry ?? { id }}
+        fallback="Bot"
+        className="size-4 shrink-0"
+        aria-hidden="true"
+      />
+      <span>
+        {title ??
+          entry?.displayName ??
+          PROVIDERS.find((item) => item.id === provider)?.title ??
+          provider}
+      </span>
+    </span>
+  );
+}
+
 function SettingsSection({
   title,
   description,
   action,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   description: string;
   action: ReactNode;
   children: ReactNode;
@@ -1545,7 +1580,9 @@ function AccountPoolSettings() {
           return (
             <SettingsSection
               key={provider.id}
-              title={provider.title}
+              title={
+                <ProviderLabel provider={provider.id} title={provider.title} />
+              }
               description={provider.description}
               action={
                 <div className="flex items-center gap-2">
@@ -2402,7 +2439,7 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
     }
   }
   const providerId = (account: AccountSummary) =>
-    account.provider === "claude" ? "claude-code" : "codex";
+    agentProviderId(account.provider);
   const selected = status?.accounts.find((a) => a.id === choice);
   const switchThread = Boolean(
     threadId && selected && providerId(selected) !== originalProvider,
@@ -2444,7 +2481,9 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
           <Icon name="Check" className="ml-auto text-primary" />
         )}
       </Button>
-      {(["codex", "claude"] as const).map((provider) => {
+      {Array.from(
+        new Set(status?.accounts.map((account) => account.provider)),
+      ).map((provider) => {
         const accounts =
           status?.accounts.filter((a) => a.provider === provider) ?? [];
         if (!accounts.length || !status) return null;
@@ -2452,7 +2491,7 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
         return (
           <section key={provider} className="border-t pt-1">
             <div className="flex items-center justify-between px-2 py-1 text-xs text-muted-foreground">
-              <span>{provider === "claude" ? "Claude Code" : "Codex"}</span>
+              <ProviderLabel provider={provider} />
               {!routed && (
                 <Button
                   variant="ghost"
