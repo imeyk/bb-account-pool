@@ -41,7 +41,8 @@ pnpm --filter bb-plugin-account-pool exec vitest run --maxWorkers=2
                 result = subprocess.run([
                     "docker", "run", "--rm", "-i", "--label", "io.bb.cleanup=temporary",
                     "--cpus=2", "--memory=5g", "--pids-limit=512",
-                    "node:24-bookworm", "timeout", "680", "sh", "-c", recipe,
+                    "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623",
+                    "timeout", "680", "sh", "-c", recipe,
                 ], stdin=archive.stdout, stdout=report, stderr=report, timeout=740)
             finally:
                 archive.stdout.close()
@@ -95,6 +96,11 @@ def check():
         result = subprocess.run(["git", "apply", "--cached", "--whitespace=nowarn"],
                                 cwd=ROOT, env=env, input=patch, capture_output=True) if patch else None
         tree = git("write-tree", env=env).decode().strip() if not result or not result.returncode else None
+        main_check = None
+        if pending and patch:
+            git("read-tree", main, env=env)
+            main_check = subprocess.run(["git", "apply", "--cached", "--check", "--whitespace=nowarn"],
+                                        cwd=ROOT, env=env, input=patch, capture_output=True)
     conflict = result.stderr.decode(errors="replace").strip() if result and result.returncode else ""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     title = f"Account Pooler - план для {tag}"
@@ -111,6 +117,9 @@ def check():
         lines.append("Установленная база форка соответствует последнему стабильному релизу.")
     if pending:
         lines.append("\nДо релиза проверить перечисленные изменения из main на пересечение с локальными доработками.")
+    if main_check is not None and main_check.returncode:
+        lines += ["", "Проверка переноса на main выявила конфликты.", "",
+                  "```text", main_check.stderr.decode(errors="replace").strip(), "```"]
     lines += ["", "## Применимость локальных правок к релизу", "",
               "Требуется ручной перенос.\n\n```text\n" + conflict + "\n```" if conflict
               else "Git подтвердил применимость патча к исходникам релиза. Для подтверждения работоспособности нужны сборка и тесты."]
