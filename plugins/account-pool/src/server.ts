@@ -131,10 +131,9 @@ export function createAccountPoolPlugin(
       "secrets",
       "accounts",
     );
-    const transport =
-      options.fetch === undefined ? createUpstreamTransport() : null;
+    const transport = createUpstreamTransport();
     const forgetProxy = (url: string) => {
-      void transport?.forget(url).catch(() => {});
+      void transport.forget(url).catch(() => {});
     };
     const accounts = new AccountStore(bb.storage.kv, secretDir, forgetProxy);
     await accounts.initialize();
@@ -158,11 +157,17 @@ export function createAccountPoolPlugin(
         quotas.put({ ...quota, error: null });
       }
     }
-    const upstreamFetch = options.fetch ?? transport?.fetch ?? fetch;
+    const upstreamFetch = options.fetch ?? transport.fetch;
     const fetchVia =
-      options.fetchVia ?? transport?.fetchVia ?? (() => upstreamFetch);
-    const fetchFor = async (account: Account) =>
-      fetchVia(await accounts.readAccountProxy(account.id));
+      options.fetchVia ??
+      ((proxy: string | null) =>
+        proxy === null ? upstreamFetch : transport.fetchVia(proxy));
+    const fetchFor = async (account: Account, requireProxy = false) => {
+      const proxy = await accounts.readAccountProxy(account.id);
+      if (requireProxy && proxy === null)
+        throw new AccountProxyUnreadableError(account.id);
+      return fetchVia(proxy);
+    };
     const hub = createHub({
       accounts,
       quotas,
@@ -194,12 +199,10 @@ export function createAccountPoolPlugin(
         else bb.log.warn(message);
       },
     });
-    if (transport !== null) {
-      bb.onDispose(async () => {
-        await hub.stop();
-        await transport.destroy();
-      });
-    }
+    bb.onDispose(async () => {
+      await hub.stop();
+      await transport.destroy();
+    });
     const availability =
       parentPool === null
         ? null
@@ -236,6 +239,7 @@ export function createAccountPoolPlugin(
       () => bb.realtime.publish(ACCOUNT_POOL_ACCOUNTS_CHANGED, {}),
       (accountId) => hub.refreshUsage(accountId, true),
       parentStatus,
+      fetchVia,
       options.fetchVia,
     );
     const fetchForTarget = async (

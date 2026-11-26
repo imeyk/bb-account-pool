@@ -394,6 +394,27 @@ export function registerPoolCli(
               };
             }),
         }),
+        "account proxy-exit": cliCommand({
+          summary:
+            "Show the public IP and country observed through the saved account proxy",
+          positionals: [ACCOUNT_ID_POSITIONAL],
+          options: { json: JSON_OPTION },
+          run: (input) =>
+            attempt(async () => {
+              const { id } = accountIdInputSchema.parse({
+                id: input.positionals.id,
+              });
+              const exit = await operations.proxyExit(id);
+              return {
+                exitCode: exit ? 0 : 1,
+                stdout: input.options.json
+                  ? json({ exit })
+                  : exit
+                    ? `${exit.country} ${exit.ip}\n`
+                    : "Выходной IP неизвестен.\n",
+              };
+            }),
+        }),
         "account proxy-check": cliCommand({
           summary:
             "Check the saved account proxy or test a new proxy before saving",

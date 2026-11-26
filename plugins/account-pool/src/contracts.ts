@@ -273,7 +273,11 @@ export type AccountQuota = z.infer<typeof quotaSchema>;
 export const accountSummarySchema = accountSchema.extend({
   lastUsedHostName: z.string().min(1).nullable(),
   proxy: z
-    .object({ scheme: proxySchemeSchema, host: z.string().min(1) })
+    .object({
+      scheme: proxySchemeSchema,
+      host: z.string().min(1),
+      authenticated: z.boolean().optional(),
+    })
     .strict()
     .nullable(),
   proxyUnreadable: z.boolean(),
@@ -413,6 +417,32 @@ export const accountIdInputSchema = z
 export const accountSetProxyInputSchema = accountIdInputSchema.extend({
   proxy: proxyUrlSchema.nullable(),
 });
+
+export const proxyFieldsSchema = z
+  .object({
+    scheme: proxySchemeSchema,
+    host: z
+      .string()
+      .min(1)
+      .max(253)
+      .regex(/^[a-zA-Z0-9.:[\]_-]+$/),
+    port: z
+      .string()
+      .regex(/^\d{1,5}$/)
+      .refine((v) => Number(v) > 0 && Number(v) <= 65535),
+    user: z.string().max(1024).nullable(),
+    password: z.string().max(1024).nullable(),
+  })
+  .strict();
+export type ProxyFields = z.infer<typeof proxyFieldsSchema>;
+export const proxyEditorInput = accountIdInputSchema.extend({
+  fields: proxyFieldsSchema,
+});
+export const proxyExitSchema = z
+  .object({ ip: z.string(), country: z.string() })
+  .strict()
+  .nullable();
+export type ProxyExit = z.infer<typeof proxyExitSchema>;
 
 export const proxyCheckInputSchema = accountIdInputSchema.extend({
   proxy: proxyUrlSchema.optional(),

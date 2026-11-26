@@ -5,7 +5,32 @@ import {
   type Dispatcher,
 } from "undici";
 
-import type { PoolProvider, ProxyCheckResult } from "./contracts.js";
+import { isIP } from "node:net";
+import type { PoolProvider, ProxyCheckResult, ProxyExit } from "./contracts.js";
+
+export async function proxyExit(
+  fetchThroughProxy: typeof fetch,
+): Promise<ProxyExit> {
+  try {
+    const response = await fetchThroughProxy(
+      "https://www.cloudflare.com/cdn-cgi/trace",
+      {
+        redirect: "error",
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const body = await response.text();
+    const ip = /^ip=([^\r\n]+)$/m.exec(body)?.[1];
+    const country = /^loc=([A-Z]{2})$/m.exec(body)?.[1];
+    return ip && isIP(ip) && country ? { ip, country } : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function checkProxyConnection(
   provider: PoolProvider,

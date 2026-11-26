@@ -83,7 +83,7 @@ interface HubOptions {
   getSettings: () => AccountPoolConfig;
   adapters: ReadonlyMap<PoolProvider, ProviderAdapter>;
   fetch: typeof fetch;
-  fetchFor: (account: Account) => Promise<typeof fetch>;
+  fetchFor: (account: Account, requireProxy?: boolean) => Promise<typeof fetch>;
   now: () => number;
   drainTimeoutMs: number;
   threadChoice?: (threadId: string) => Promise<string | null>;
@@ -482,6 +482,7 @@ export class AccountPoolHub {
             : {
                 scheme: proxySchemeSchema.parse(url.protocol.slice(0, -1)),
                 host: url.host,
+                ...(url.username ? { authenticated: true } : {}),
               },
         proxyUnreadable: false,
       };
@@ -509,6 +510,7 @@ export class AccountPoolHub {
     let previousAccountId: string | null = null;
     let failure: FailureSummary | null = null;
     let usageRefreshed = false;
+    let requireProxy = false;
     const accounts = (await this.options.accounts.list()).filter(
       (account) => account.provider === adapter.provider,
     );
@@ -548,6 +550,16 @@ export class AccountPoolHub {
           preferWeekly,
           Boolean(choice),
         );
+        if (selected && !requireProxy) {
+          const policy = await this.proxyStatus(selected.account.id);
+          if (policy.proxy || policy.proxyUnreadable) {
+            requireProxy = true;
+            for (const id of candidateIds) {
+              if (id !== selected.account.id && !attempted.has(id))
+                candidateIds.delete(id);
+            }
+          }
+        }
         if (
           !usageRefreshed &&
           (selected === null ||
@@ -623,7 +635,13 @@ export class AccountPoolHub {
         try {
           signal.throwIfAborted();
           secret = await abortable(
-            this.freshSecret(selected.account, adapter, { kind: "normal" }),
+            this.freshSecret(
+              selected.account,
+              adapter,
+              { kind: "normal" },
+              false,
+              requireProxy,
+            ),
             signal,
           );
         } catch (error) {
@@ -670,6 +688,7 @@ export class AccountPoolHub {
               selected.account,
               secret,
               adapter,
+              requireProxy,
             );
           } catch (error) {
             if (pacing !== null) {
@@ -775,10 +794,16 @@ export class AccountPoolHub {
               authRetried = true;
               try {
                 secret = await abortable(
-                  this.freshSecret(selected.account, adapter, {
-                    kind: "rejected",
-                    accessToken: secret.accessToken,
-                  }),
+                  this.freshSecret(
+                    selected.account,
+                    adapter,
+                    {
+                      kind: "rejected",
+                      accessToken: secret.accessToken,
+                    },
+                    false,
+                    requireProxy,
+                  ),
                   signal,
                 );
               } catch (error) {
@@ -1158,6 +1183,7 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     use: SecretUse,
     recover = false,
+    requireProxy = false,
   ): Promise<AccountSecret> {
     while (true) {
       const existing = this.refreshes.get(account.id);
@@ -1254,7 +1280,10 @@ export class AccountPoolHub {
               }
               throw backoff.error;
             }
-            const accountFetch = await this.options.fetchFor(account);
+            const accountFetch = await this.options.fetchFor(
+              account,
+              requireProxy,
+            );
             try {
               const result = await adapter.refreshSecret({
                 account,
@@ -1352,6 +1381,7 @@ export class AccountPoolHub {
     account: Account,
     secret: AccountSecret,
     adapter: ProviderAdapter,
+    requireProxy: boolean,
   ): Promise<UpstreamResult> {
     this.increment(account.id);
     const { controller, release } = this.trackRequest(request, () =>
@@ -1362,7 +1392,7 @@ export class AccountPoolHub {
       new Uint8Array(upstreamBody).set(body);
       const url = adapter.upstreamUrl(request, this.options.getSettings());
       const headers = adapter.requestHeaders(request.headers, account, secret);
-      const accountFetch = await this.options.fetchFor(account);
+      const accountFetch = await this.options.fetchFor(account, requireProxy);
       const response = await accountFetch(url, {
         method: request.method,
         headers,

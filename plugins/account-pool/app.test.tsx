@@ -524,11 +524,17 @@ describe("Account Pool settings", () => {
 
   it("shows the public proxy address in account details and saves a replacement", async () => {
     const current = account({
-      proxy: { scheme: "socks5", host: "proxy.invalid:1080" },
+      proxy: {
+        scheme: "socks5",
+        host: "proxy.invalid:1080",
+        authenticated: true,
+      },
     });
     const slot = render([current], {
       "account.setProxy": () => current,
-      "account.checkProxy": () => ({
+      "account.saveProxyFields": () => current,
+      "account.proxyExit": () => ({ ip: "192.0.2.1", country: "NL" }),
+      "account.checkProxyFields": () => ({
         connected: true,
         status: 403,
         elapsedMs: 15,
@@ -546,31 +552,33 @@ describe("Account Pool settings", () => {
       await slot.findByRole("button", { name: "person@example.com actions" }),
     );
     fireEvent.click(await slot.findByText("Set proxy…"));
-    const input = await slot.findByLabelText("Proxy address");
-    expect(input).toHaveProperty("value", "");
-    expect(input).toHaveProperty(
+    const host = await slot.findByLabelText("IP или хост");
+    expect(host).toHaveProperty("value", "proxy.invalid");
+    expect(slot.getByLabelText("Порт")).toHaveProperty("value", "1080");
+    expect(slot.getByLabelText("Пароль")).toHaveProperty(
       "placeholder",
-      "http://, https:// or socks5://",
+      "••••••••",
     );
+    expect(slot.getByLabelText("Логин")).toHaveProperty("type", "password");
     fireEvent.click(slot.getByRole("button", { name: "Проверить соединение" }));
     expect(await slot.findByText(/Ответ получен.*HTTP 403/u)).toBeTruthy();
-    expect(slot.rpcCalls).toContainEqual({
-      method: "account.checkProxy",
-      input: { id: current.id },
+    fireEvent.change(slot.getByLabelText("Пароль"), {
+      target: { value: "new pass" },
     });
-    const proxy = "http://user:pass@proxy.invalid:8080";
-    fireEvent.change(input, { target: { value: proxy } });
     expect(slot.queryByText(/Ответ получен/u)).toBeNull();
-    fireEvent.click(slot.getByRole("button", { name: "Проверить соединение" }));
-    expect(await slot.findByText(/Ответ получен.*HTTP 403/u)).toBeTruthy();
-    expect(slot.rpcCalls).toContainEqual({
-      method: "account.checkProxy",
-      input: { id: current.id, proxy },
-    });
     fireEvent.click(slot.getByRole("button", { name: "Save" }));
     expect(slot.rpcCalls).toContainEqual({
-      method: "account.setProxy",
-      input: { id: current.id, proxy },
+      method: "account.saveProxyFields",
+      input: {
+        id: current.id,
+        fields: {
+          scheme: "socks5",
+          host: "proxy.invalid",
+          port: "1080",
+          user: null,
+          password: "new pass",
+        },
+      },
     });
     await waitFor(() =>
       expect(slot.queryByRole("dialog", { name: "Set proxy" })).toBeNull(),
@@ -592,7 +600,7 @@ describe("Account Pool settings", () => {
     });
     fireEvent.click(actions);
     fireEvent.click(await slot.findByText("Set proxy…"));
-    expect(await slot.findByLabelText("Proxy address")).toHaveProperty(
+    expect(await slot.findByLabelText("IP или хост")).toHaveProperty(
       "value",
       "",
     );
@@ -644,9 +652,16 @@ describe("Account Pool settings", () => {
     fireEvent.click(
       await slot.findByText("Sign in to Claude", { selector: "span.block" }),
     );
-    fireEvent.change(await slot.findByLabelText("Proxy (optional)"), {
-      target: { value: "http://user:pass@proxy.invalid:3128" },
-    });
+    for (const [label, value] of [
+      ["IP или хост", "proxy.invalid"],
+      ["Порт", "3128"],
+      ["Логин", "user"],
+      ["Пароль", "pass"],
+    ] as const) {
+      fireEvent.change(await slot.findByLabelText(label), {
+        target: { value },
+      });
+    }
     fireEvent.click(slot.getByRole("button", { name: "Continue" }));
     expect(slot.rpcCalls).toContainEqual({
       method: "login.start",

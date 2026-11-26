@@ -10,6 +10,8 @@ import {
   accountSchema,
   accountSetProxyInputSchema,
   proxyCheckInputSchema,
+  proxyEditorInput,
+  proxyExitSchema,
   proxyCheckResultSchema,
   rotationModeSchema,
   accountSummarySchema,
@@ -69,6 +71,15 @@ export const accountPoolRpcContract = defineRpcContract({
   "routing.setRotationMode": {
     input: rotationModeSchema,
     output: z.null(),
+  },
+  "account.proxyExit": { input: accountIdInputSchema, output: proxyExitSchema },
+  "account.saveProxyFields": {
+    input: proxyEditorInput,
+    output: accountSummarySchema.nullable(),
+  },
+  "account.checkProxyFields": {
+    input: proxyEditorInput,
+    output: proxyCheckResultSchema,
   },
   "account.checkProxy": {
     input: proxyCheckInputSchema,
@@ -167,6 +178,11 @@ export function createRpcHandlers(
       await operations.setRotationMode(mode);
       return null;
     },
+    "account.proxyExit": ({ id }) => operations.proxyExit(id),
+    "account.saveProxyFields": async ({ id, fields }) =>
+      operations.setProxy(id, await operations.editorAddress(id, fields)),
+    "account.checkProxyFields": async ({ id, fields }) =>
+      operations.checkProxy(id, await operations.editorAddress(id, fields)),
     "account.checkProxy": ({ id, proxy }) => operations.checkProxy(id, proxy),
     "account.setProxy": ({ id, proxy }) => operations.setProxy(id, proxy),
     "account.setPriority": async ({ accountId, priority }) => ({

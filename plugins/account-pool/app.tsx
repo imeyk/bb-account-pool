@@ -78,6 +78,8 @@ import type {
   PoolProvider,
   PoolStatus,
   ProxyCheckResult,
+  ProxyFields,
+  ProxyExit,
 } from "./src/contracts.js";
 import type { accountPoolRpcContract } from "./src/rpc.js";
 import type { OAuthLoginStart } from "./src/oauth-login.js";
@@ -87,6 +89,8 @@ import {
   limitWindowSlotSchema,
   modelFamilySchema,
   proxyUrlSchema,
+  proxyFieldsSchema,
+  proxySchemeSchema,
   rotationModeSchema,
   statusSchema,
 } from "./src/contracts.js";
@@ -513,6 +517,13 @@ function AccountRow({
                 <span className={cn("size-1.5 rounded-full", status.dot)} />
                 {status.label}
               </span>
+              {account.proxy ? (
+                <ProxyLocation
+                  key={account.proxy.scheme + account.proxy.host}
+                  id={account.id}
+                  fallback={account.proxy.host}
+                />
+              ) : null}
               {account.lastUsedAt === null ? null : (
                 <span>used {relative(account.lastUsedAt)}</span>
               )}
@@ -837,27 +848,116 @@ function AuthorizationUrlRow({
   );
 }
 
+function initialProxy(saved: AccountSummary["proxy"] = null): ProxyFields {
+  const url = saved && new URL(`${saved.scheme}://${saved.host}`);
+  const scheme = saved?.scheme ?? "http";
+  return {
+    scheme,
+    host: url?.hostname ?? "",
+    port: url
+      ? url.port ||
+        (scheme === "http" ? "80" : scheme === "https" ? "443" : "1080")
+      : "",
+    user: saved?.authenticated ? null : "",
+    password: saved?.authenticated ? null : "",
+  };
+}
+
 function ProxyInput({
-  optional = false,
-  value,
-  onChange,
+  fields,
+  change,
 }: {
-  optional?: boolean;
-  value: string;
-  onChange: (value: string) => void;
+  fields: ProxyFields;
+  change: (fields: ProxyFields) => void;
 }) {
-  const label = optional ? "Proxy (optional)" : "Proxy address";
   return (
-    <label className="grid gap-2 text-sm font-medium">
-      {label}
-      <Input
-        type="password"
-        autoComplete="off"
-        placeholder="http://, https:// or socks5://"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
+    <div className="grid grid-cols-2 gap-3">
+      <label className="col-span-2 grid gap-1 text-sm">
+        Тип прокси
+        <Select
+          value={fields.scheme}
+          onValueChange={(v) =>
+            change({ ...fields, scheme: proxySchemeSchema.parse(v) })
+          }
+        >
+          <SelectTrigger aria-label="Тип прокси">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {proxySchemeSchema.options.map((v) => (
+              <SelectItem key={v} value={v}>
+                {v.toUpperCase()}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {(["host", "port", "user", "password"] as const).map((key) => {
+        const secret = key === "user" || key === "password";
+        return (
+          <label key={key} className="grid gap-1 text-sm">
+            {
+              {
+                host: "IP или хост",
+                port: "Порт",
+                user: "Логин",
+                password: "Пароль",
+              }[key]
+            }
+            <Input
+              type={secret ? "password" : "text"}
+              autoComplete="off"
+              inputMode={key === "port" ? "numeric" : undefined}
+              value={fields[key] ?? ""}
+              placeholder={fields[key] === null ? "••••••••" : undefined}
+              onChange={(event) =>
+                change({ ...fields, [key]: event.target.value })
+              }
+            />
+          </label>
+        );
+      })}
+      {fields.user === null || fields.password === null ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => change({ ...fields, user: "", password: "" })}
+        >
+          Очистить логин и пароль
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function ProxyLocation({ id, fallback }: { id: string; fallback: string }) {
+  const rpc = useRpc<typeof accountPoolRpcContract>();
+  const [exit, setExit] = useState<ProxyExit | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void rpc.call("account.proxyExit", { id }).then(
+        (value) => {
+          if (active) setExit(value);
+        },
+        () => {
+          if (active) setExit(null);
+        },
+      );
+    };
+    refresh();
+    const timer = setInterval(refresh, 300000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [id, rpc]);
+  return (
+    <span className="break-all">
+      {exit
+        ? `Прокси · ${new Intl.DisplayNames(["ru"], { type: "region" }).of(exit.country)} · ${exit.ip}`
+        : `Прокси · ${fallback} · ${exit === undefined ? "проверяется" : "выходной IP неизвестен"}`}
+    </span>
   );
 }
 
@@ -902,25 +1002,22 @@ function ProxyCheck({
   draft,
 }: {
   account: AccountSummary;
-  draft: string;
+  draft: ProxyFields;
 }) {
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<ProxyCheckResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const address = draft.trim();
-  const available = address
-    ? proxyUrlSchema.safeParse(address).success
-    : Boolean(account.proxy);
+  const available = proxyFieldsSchema.safeParse(draft).success;
   async function check() {
     setChecking(true);
     setError(null);
     setResult(null);
     try {
       setResult(
-        await rpc.call("account.checkProxy", {
+        await rpc.call("account.checkProxyFields", {
           id: account.id,
-          ...(address ? { proxy: address } : {}),
+          fields: draft,
         }),
       );
     } catch (cause) {
@@ -956,7 +1053,7 @@ function ProxyCheck({
         {error ??
           (result
             ? `${result.message} ${result.status === null ? "" : `HTTP ${result.status}. `}${result.elapsedMs} мс.`
-            : address
+            : available
               ? "Проверяется введённый адрес без сохранения."
               : account.proxy
                 ? "Для проверки будет использован сохранённый адрес."
@@ -1040,7 +1137,29 @@ function AccountPoolSettings() {
   const [loginDone, setLoginDone] = useState<string | null>(null);
   const [pastedCode, setPastedCode] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [proxy, setProxy] = useState("");
+  const [fields, setFields] = useState<ProxyFields>(() => initialProxy());
+  const [proxyRevision, setProxyRevision] = useState(0);
+  function editProxy(next: ProxyFields) {
+    setFields(next);
+    setProxyRevision((n) => n + 1);
+  }
+  const blankProxy =
+    !fields.host && !fields.port && !fields.user && !fields.password;
+  const credentials =
+    fields.user || fields.password
+      ? `${encodeURIComponent(fields.user ?? "")}:${encodeURIComponent(fields.password ?? "")}@`
+      : "";
+  const proxyHost =
+    fields.host.includes(":") && !fields.host.startsWith("[")
+      ? `[${fields.host}]`
+      : fields.host;
+  const proxy = blankProxy
+    ? ""
+    : `${fields.scheme}://${credentials}${proxyHost}:${fields.port}`;
+  const invalidNewProxy =
+    !blankProxy &&
+    (!proxyFieldsSchema.safeParse(fields).success ||
+      !proxyUrlSchema.safeParse(proxy).success);
   const [priority, setPriority] = useState("100");
   const [countdown, setCountdown] = useState(0);
   const mounted = useRef(true);
@@ -1252,7 +1371,7 @@ function AccountPoolSettings() {
     provider: PoolProvider,
     choice: "login" | "api-key",
   ): void {
-    setProxy("");
+    setFields(initialProxy());
     setError(null);
     setDialog(
       choice === "login"
@@ -1276,7 +1395,7 @@ function AccountPoolSettings() {
       return;
     }
     if (action === "proxy") {
-      setProxy("");
+      setFields(initialProxy(account.proxy));
       setError(null);
       setDialog({ kind: "proxy", accountId: account.id });
       return;
@@ -1329,7 +1448,7 @@ function AccountPoolSettings() {
     setLoginStep(null);
     setCodexStep(null);
     setLoginDone(null);
-    setProxy("");
+    setFields(initialProxy());
     setError(null);
   }
   const hubHosts =
@@ -1738,25 +1857,29 @@ function AccountPoolSettings() {
                 </Button>
                 <Button
                   disabled={
-                    proxy.length === 0 ||
+                    !proxyFieldsSchema.safeParse(fields).success ||
                     pending.has(`proxy-${selectedAccount.id}`)
                   }
-                  onClick={() => saveProxy(selectedAccount.id, proxy)}
+                  onClick={() =>
+                    void run(`proxy-${selectedAccount.id}`, async () => {
+                      await rpc.call("account.saveProxyFields", {
+                        id: selectedAccount.id,
+                        fields,
+                      });
+                      closeDialog();
+                    })
+                  }
                 >
                   Save
                 </Button>
               </>
             }
           >
-            <ProxyInput value={proxy} onChange={setProxy} />
+            <ProxyInput fields={fields} change={editProxy} />
             <ProxyCheck
-              key={JSON.stringify([
-                selectedAccount.id,
-                selectedAccount.proxy,
-                proxy,
-              ])}
+              key={`${selectedAccount.id}:${proxyRevision}`}
               account={selectedAccount}
-              draft={proxy}
+              draft={fields}
             />
             {error === null ? null : (
               <p role="alert" className="text-sm text-destructive">
@@ -1780,10 +1903,7 @@ function AccountPoolSettings() {
                 </Button>
                 <Button
                   onClick={() => {
-                    if (
-                      proxy.length > 0 &&
-                      !proxyUrlSchema.safeParse(proxy).success
-                    ) {
+                    if (invalidNewProxy) {
                       setError(
                         "Enter a valid proxy URL with http://, https:// or socks5://.",
                       );
@@ -1793,7 +1913,7 @@ function AccountPoolSettings() {
                       ...NEW_LOGIN,
                       ...(proxy.length === 0 ? {} : { proxy }),
                     });
-                    setProxy("");
+                    setFields(initialProxy());
                   }}
                 >
                   Continue
@@ -1802,7 +1922,7 @@ function AccountPoolSettings() {
             }
           >
             <StepIndicator step={1} />
-            <ProxyInput optional value={proxy} onChange={setProxy} />
+            <ProxyInput fields={fields} change={editProxy} />
             {error === null ? null : (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -1821,7 +1941,9 @@ function AccountPoolSettings() {
                 </Button>
                 <Button
                   disabled={
-                    apiKey.trim().length === 0 || pending.has("api-key")
+                    invalidNewProxy ||
+                    apiKey.trim().length === 0 ||
+                    pending.has("api-key")
                   }
                   onClick={() =>
                     void run("api-key", async () => {
@@ -1854,7 +1976,7 @@ function AccountPoolSettings() {
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
             />
-            <ProxyInput optional value={proxy} onChange={setProxy} />
+            <ProxyInput fields={fields} change={editProxy} />
             {error === null ? null : (
               <p role="alert" className="text-sm text-destructive">
                 {error}

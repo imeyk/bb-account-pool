@@ -18,6 +18,7 @@ bb pool account priority <id> <n>
 bb pool account reorder <claude|codex> <id>...
 bb pool account refresh <id>
 bb pool account proxy-check <id> [--proxy-stdin]
+bb pool account proxy-exit <id>
 bb pool rotation [weekly|sequential]
 bb pool status [--json]
 bb pool routing <claude|codex> [--off]
@@ -27,6 +28,8 @@ bb pool parent [proxy|isolate]
 bb pool token rotate --machine <id-or-name>
 bb pool bypass <thread-id> [--off]
 ```
+
+Account rows show the public egress IP and country from Cloudflare via the saved proxy (`bb pool account proxy-exit <id>`). If lookup fails, the row shows the configured endpoint and reports the exit IP as unknown. When a request selects a proxied account, its retries stay on that account. A failed proxy or unreadable proxy file prevents delivery through another account for that request.
 
 In the account actions menu, open **Set proxy…** and select **Проверить соединение**. A blank field checks the saved address. Enter a replacement to check it before saving. `bb pool account proxy-check <id>` and its `--proxy-stdin` option perform the same check. HTTP status and elapsed time describe an unauthenticated HTTPS connection to the provider. A failed check exits with code 1.
 

@@ -500,6 +500,48 @@ describe("Account Pool config schema", () => {
 });
 
 describe("Account Pool plugin", () => {
+  it("keeps masked credentials server-side and binds their reuse to the original proxy", async () => {
+    const calls: Array<string | null> = [];
+    const fixture = await createFixture({
+      upstreamUrl: "https://upstream.invalid",
+      options: {
+        fetchVia: (proxy) => async (url, init) => {
+          if (String(url).includes("/cdn-cgi/trace")) {
+            calls.push(proxy);
+            expect(init?.headers).toBeUndefined();
+            return new Response("ip=203.0.113.1\nloc=NL\n");
+          }
+          return Response.json({});
+        },
+      },
+    });
+    const rpc = fixture.host.harness.behavior;
+    const id = fixture.account.id;
+    await rpc.callRpc("account.setProxy", {
+      id,
+      proxy: "socks5://user:p%40ss@proxy.invalid",
+    });
+    const fields = {
+      scheme: "socks5",
+      host: "proxy.invalid",
+      port: "1080",
+      user: null,
+      password: null,
+    };
+    await expect(
+      rpc.callRpc("account.saveProxyFields", {
+        id,
+        fields: { ...fields, host: "other.invalid" },
+      }),
+    ).rejects.toThrow();
+    await rpc.callRpc("account.saveProxyFields", { id, fields });
+    expect(await rpc.callRpc("account.proxyExit", { id })).toEqual({
+      ip: "203.0.113.1",
+      country: "NL",
+    });
+    expect(calls).toEqual(["socks5://user:p%40ss@proxy.invalid:1080"]);
+  });
+
   it("checks a draft or saved proxy against the provider without account credentials or a direct fallback", async () => {
     const saved = "http://proxy.invalid:3128";
     const draft = "socks5://user:secret@proxy.invalid:1080";
@@ -670,6 +712,40 @@ describe("Account Pool plugin", () => {
     expect(serialized).not.toContain(socksProxy.slice(0, -1));
   });
 
+  it("never delivers a protected request to a reachable direct upstream when the proxy is down", async () => {
+    let received = 0;
+    const target = await startUpstream((_req, res) => {
+      received++;
+      res.end("ok");
+    });
+    cleanups.push(() => target.close());
+    const unavailable = await startUpstream((_req, res) => {
+      res.end();
+    });
+    await unavailable.close();
+    const fixture = await createFixture({
+      upstreamUrl: target.url,
+      priority: 1,
+    });
+    const rpc = fixture.host.harness.behavior;
+    const send = async () => {
+      const response = await rpc.fetchHttp("POST", "/v1/messages", {
+        headers: authHeaders(fixture.key),
+        body: JSON.stringify({ model: "claude", messages: [] }),
+      });
+      await response.text();
+      return response.status;
+    };
+    expect(await send()).toBe(200);
+    await addApiAccount(fixture, "sk-fallback", 2);
+    await rpc.callRpc("account.setProxy", {
+      id: fixture.account.id,
+      proxy: unavailable.url,
+    });
+    expect(await send()).toBeGreaterThanOrEqual(400);
+    expect(received).toBe(1);
+  });
+
   it.each([true, false])(
     "fails closed on a missing proxy file with another account enabled = %s",
     async (fallback) => {
@@ -727,15 +803,11 @@ describe("Account Pool plugin", () => {
 
       expect(await resolveToken(host)).toBe(key);
       const after = await send();
-      expect(after.status).toBe(fallback ? 200 : 429);
+      expect(after.status).toBe(429);
       expect(await after.text()).toContain(
-        fallback
-          ? "response"
-          : "No Account Pooler account is currently eligible.",
+        "No Account Pooler account is currently eligible.",
       );
-      expect(calls.splice(0)).toEqual(
-        fallback ? [{ proxy: null, apiKey: "sk-fallback" }] : [],
-      );
+      expect(calls.splice(0)).toEqual([]);
     },
   );
 
