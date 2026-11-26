@@ -118,9 +118,10 @@ async function resolveToken(
 async function resolveCodexToken(
   host: ReturnType<typeof createFakePluginHost>,
   hostId = "host-one",
+  threadId = "thread-codex",
 ): Promise<{ token: string; baseUrl: string }> {
   const entries = await host.harness.behavior.resolveProviderEnv("codex", {
-    threadId: "thread-codex",
+    threadId,
     projectId: "project-one",
     hostId,
   });
@@ -587,7 +588,13 @@ describe("Account Pool plugin", () => {
     const addedAccount = accountSchema.parse(added);
     const store = new AccountStore(
       host.bb.storage.kv,
-      path.join(host.bb.storage.experimental_directory(), "accounts"),
+      path.join(
+        host.bb.server.experimental_dataDir,
+        "plugins",
+        "account-pool",
+        "secrets",
+        "accounts",
+      ),
     );
     expect(await store.readProxy(addedAccount.id)).toBe(proxy);
 
@@ -649,7 +656,10 @@ describe("Account Pool plugin", () => {
       expect(calls.splice(0)).toEqual([{ proxy, apiKey: "sk-account" }]);
       if (fallback) await addApiAccount(fixture, "sk-fallback", 2);
       const dir = path.join(
-        host.bb.storage.experimental_directory(),
+        host.bb.server.experimental_dataDir,
+        "plugins",
+        "account-pool",
+        "secrets",
         "accounts",
       );
       const file = path.join(dir, `account-${account.id}.proxy.json`);
@@ -702,7 +712,10 @@ describe("Account Pool plugin", () => {
       });
     await rpc.callRpc("account.setProxy", { id: account.id, proxy });
     const file = path.join(
-      host.bb.storage.experimental_directory(),
+      host.bb.server.experimental_dataDir,
+      "plugins",
+      "account-pool",
+      "secrets",
       "accounts",
       `account-${account.id}.proxy.json`,
     );
@@ -971,6 +984,80 @@ describe("Account Pool plugin", () => {
       expect(await requests[0]?.text()).toBe(body);
     },
   );
+
+  it("keeps manual Codex choices local and ranks auto threads by weekly usage", async () => {
+    const accountsSeen: string[] = [];
+    const fixture = await createOAuthRequestFixture(
+      "codex",
+      async (_input, init) => {
+        const id = new Headers(init?.headers).get("chatgpt-account-id")!;
+        accountsSeen.push(id);
+        return Response.json(
+          {},
+          {
+            headers: {
+              "x-codex-secondary-used-percent": id === "second" ? "20" : "70",
+              "x-codex-secondary-window-minutes": "10080",
+              "x-codex-secondary-reset-after-seconds": "3600",
+            },
+          },
+        );
+      },
+      Date.now,
+    );
+    const second = await addExistingAccount(
+      {
+        host: fixture.host,
+        logins: {
+          codexLogin: async () => ({
+            accessToken: "second-token",
+            refreshToken: "refresh-2",
+            idToken: null,
+            accountId: "second",
+            email: "second@example.com",
+            expiresAt: Date.now() + 3600000,
+          }),
+        },
+      },
+      "codex",
+    );
+    const rpc = fixture.host.harness.behavior;
+    const choose = (threadId: string, accountId: string | null) =>
+      rpc.callRpc("thread.choose", { threadId, accountId });
+    const call = async (threadId: string) => {
+      const { token } = await resolveCodexToken(
+        fixture.host,
+        "host-one",
+        threadId,
+      );
+      const response = await rpc.fetchHttp("POST", "/v1/responses", {
+        headers: { "x-bb-account-pool-token": token, "thread-id": threadId },
+        body: JSON.stringify({ model: "codex", input: "hello" }),
+      });
+      await response.text();
+      return response.status;
+    };
+    await choose("one", fixture.account.id);
+    await choose("two", second.id);
+    expect(await call("one")).toBe(200);
+    expect(await call("two")).toBe(200);
+    expect(await call("three")).toBe(200);
+    await choose("two", fixture.account.id);
+    expect(await call("two")).toBe(200);
+    await choose("two", null);
+    expect(await call("two")).toBe(200);
+    expect(accountsSeen).toEqual([
+      "chatgpt-account",
+      "second",
+      "second",
+      "chatgpt-account",
+      "second",
+    ]);
+    await choose("one", second.id);
+    await rpc.callRpc("account.disable", { id: second.id });
+    expect(await call("one")).toBe(503);
+    expect(accountsSeen).toHaveLength(5);
+  });
 
   it("refreshes and routes Codex HTTP sessions by provider", async () => {
     const seen: Array<{
@@ -2233,7 +2320,10 @@ describe("Account Pool plugin", () => {
   });
 
   it("lists Claude models through the hub with a pooled account's credentials", async () => {
-    const seen: Array<{ url: string | undefined; authorization: string | undefined }> = [];
+    const seen: Array<{
+      url: string | undefined;
+      authorization: string | undefined;
+    }> = [];
     const upstream = await startUpstream(async (request, response) => {
       await readRequestBody(request);
       seen.push({
@@ -2315,7 +2405,7 @@ describe("Account Pool plugin", () => {
       },
       {
         name: "CODEX_POOL_AUTH_TOKEN",
-        value: fixture.key,
+        value: fixture.key.split(".")[0],
         reason: "Account Pooler hub token for this machine",
       },
     ]);
@@ -4304,9 +4394,7 @@ describe("Account Pool plugin", () => {
     const upstreamKey = (init: RequestInit | undefined) => {
       const headers = new Headers(init?.headers);
       return (
-        headers.get("x-api-key") ??
-        headers.get("authorization")?.slice(7) ??
-        ""
+        headers.get("x-api-key") ?? headers.get("authorization")?.slice(7) ?? ""
       );
     };
 
@@ -5656,10 +5744,10 @@ describe("Account Pool plugin", () => {
               : reason === "network error"
                 ? ["sk-first", "sk-first", "sk-first", "sk-first"]
                 : [
-                  "sk-first",
-                  "sk-second",
-                  reason === "family quota" ? "sk-first" : "sk-second",
-                ],
+                    "sk-first",
+                    "sk-second",
+                    reason === "family quota" ? "sk-first" : "sk-second",
+                  ],
           );
         } finally {
           finishOld();
@@ -6775,7 +6863,10 @@ describe("sequential pool recovery", () => {
         fetch: async (_input, init) => {
           attempts.push(new Headers(init?.headers).get("x-api-key"));
           return outage
-            ? Response.json({}, { status: 503, headers: { "retry-after": "0" } })
+            ? Response.json(
+                {},
+                { status: 503, headers: { "retry-after": "0" } },
+              )
             : Response.json({});
         },
       },

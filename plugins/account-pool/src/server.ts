@@ -180,6 +180,7 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
+      threadChoice: (id) => routing.codexChoice(id),
       onUpstreamError: (provider, error) =>
         bb.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -343,7 +344,10 @@ export function createAccountPoolPlugin(
     const contributeFor =
       (
         provider: PoolProvider,
-        serving: (token: string) => Promise<PoolEnvEntry[]>,
+        serving: (
+          token: string,
+          threadId: string | null,
+        ) => Promise<PoolEnvEntry[]>,
       ) =>
       async (context: { threadId: string | null; hostId: string }) => {
         const { threadId } = context;
@@ -357,7 +361,7 @@ export function createAccountPoolPlugin(
               await routing.recordRouted(threadId, context.hostId);
             }
           }
-          return [...(await serving(token)), ...markerEntries(token)];
+          return [...(await serving(token, threadId)), ...markerEntries(token)];
         }
         if (threadId !== null) {
           await bb.storage.kv.delete(`retry-route:${threadId}`);
@@ -431,7 +435,7 @@ export function createAccountPoolPlugin(
     );
     bb.providers.experimental_contributeEnv(
       "codex",
-      contributeFor("codex", async (token) => [
+      contributeFor("codex", async (token, threadId) => [
         {
           name: "CODEX_OPENAI_BASE_URL",
           value: { serverPath: `${HUB_BASE_PATH}/v1` },
@@ -439,7 +443,7 @@ export function createAccountPoolPlugin(
         },
         {
           name: "CODEX_POOL_AUTH_TOKEN",
-          value: token,
+          value: threadId && !proxyingParent() ? `${token}.${threadId}` : token,
           reason: "Account Pooler hub token for this machine",
         },
       ]),

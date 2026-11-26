@@ -27,6 +27,7 @@ import {
   definePluginApp,
   experimental_copyToClipboard,
   useBbNavigate,
+  useComposer,
   useRealtime,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
@@ -2113,7 +2114,115 @@ function LoginDialog({
   );
 }
 
+function CodexChoice({
+  threadId,
+  running,
+}: {
+  threadId: string;
+  running: boolean;
+}) {
+  const rpc = useRpc<typeof accountPoolRpcContract>();
+  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      rpc.call("account.list", null),
+      rpc.call("thread.choice", { threadId }),
+    ])
+      .then(([list, value]) => {
+        if (!active) return;
+        setAccounts(list.filter((a) => a.provider === "codex" && a.enabled));
+        setChoice(value);
+        setBusy(false);
+      })
+      .catch((reason) => {
+        if (active) setError(String(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [rpc, threadId]);
+  async function choose(value: string) {
+    setBusy(true);
+    setError("");
+    try {
+      setChoice(
+        await rpc.call("thread.choose", { threadId, accountId: value || null }),
+      );
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <label>
+      Аккаунт{" "}
+      <select
+        aria-label="Аккаунт Codex"
+        disabled={busy || running}
+        value={choice ?? ""}
+        onChange={(event) => void choose(event.target.value)}
+      >
+        <option value="">Авто</option>
+        {choice && !accounts.some((a) => a.id === choice) && (
+          <option value={choice}>Недоступен</option>
+        )}
+        {accounts.map((a) => {
+          const weekly = a.limitWindows.find(
+            (w) => w.windowMinutes === 10080,
+          )?.utilization;
+          return (
+            <option key={a.id} value={a.id}>
+              {a.label}
+              {weekly != null ? ` (${Math.round(weekly * 100)}%)` : ""}
+            </option>
+          );
+        })}
+      </select>
+      {error && <span role="alert">{error}</span>}
+    </label>
+  );
+}
+
+function ComposerChoice() {
+  const composer = useComposer();
+  return composer.scope.kind === "thread" &&
+    composer.selection?.providerId === "codex" ? (
+    <CodexChoice
+      key={composer.scope.threadId}
+      threadId={composer.scope.threadId}
+      running={composer.isRunning}
+    />
+  ) : null;
+}
+
 export default definePluginApp((app) => {
+  app.composer.customize({
+    id: "codex-account",
+    scopes: ["thread"],
+    actions: [{ id: "choice", component: ComposerChoice }],
+    experimental_popups: [
+      {
+        id: "account-choice",
+        label: "Аккаунт Codex",
+        component: ComposerChoice,
+      },
+    ],
+    plusMenu: [
+      {
+        id: "choose",
+        label: "Аккаунт Codex",
+        disabled: (composer) => composer.selection?.providerId !== "codex",
+        run: ({ composer }) => {
+          composer.experimental_openPopup("account-choice");
+        },
+      },
+    ],
+  });
   app.slots.settingsSection({
     id: "accounts",
     component: AccountPoolSettings,

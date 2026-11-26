@@ -30,6 +30,19 @@ import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
 
 export const accountPoolRpcContract = defineRpcContract({
+  "thread.choice": {
+    input: z.object({ threadId: z.string().min(1) }).strict(),
+    output: z.string().uuid().nullable(),
+  },
+  "thread.choose": {
+    input: z
+      .object({
+        threadId: z.string().min(1),
+        accountId: z.string().uuid().nullable(),
+      })
+      .strict(),
+    output: z.string().uuid().nullable(),
+  },
   "account.add": {
     input: accountAddInputSchema,
     output: accountSchema,
@@ -125,6 +138,9 @@ export function createRpcHandlers(
   config: AccountPoolConfigController,
 ): PluginRpcHandlers<typeof accountPoolRpcContract> {
   return {
+    "thread.choice": ({ threadId }) => operations.codexChoice(threadId),
+    "thread.choose": ({ threadId, accountId }) =>
+      operations.setCodexChoice(threadId, accountId),
     "account.add": (input) => operations.add(input),
     "account.list": () => operations.list(),
     "account.remove": async ({ id }) => ({

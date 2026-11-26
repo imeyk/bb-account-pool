@@ -149,6 +149,39 @@ function render(
   );
 }
 
+it("shows the weekly usage in the composer and saves the chosen Codex account", async () => {
+  const codex = account({
+    provider: "codex",
+    limitWindows: [claudeWindow("secondary", 0.22)],
+  });
+  const choose = vi.fn(async () => codex.id);
+  const action = app.composerCustomizations[0]!.actions![0]!;
+  const slot = renderSlot(
+    action,
+    {},
+    {
+      composer: {
+        scope: { kind: "thread", threadId: "one" },
+        selection: { providerId: "codex" },
+      },
+      rpc: {
+        "account.list": () => [codex],
+        "thread.choice": () => null,
+        "thread.choose": choose,
+      },
+    },
+  );
+  await slot.findByRole("option", { name: /22%/ });
+  const picker = slot.getByRole("combobox", { name: "Аккаунт Codex" });
+  fireEvent.change(picker, { target: { value: codex.id } });
+  await waitFor(() =>
+    expect(choose).toHaveBeenCalledWith({
+      threadId: "one",
+      accountId: codex.id,
+    }),
+  );
+});
+
 describe("Account Pool parent banner", () => {
   const PARENT_URL = "http://127.0.0.1:25231/api/v1/plugins/account-pool/http";
 

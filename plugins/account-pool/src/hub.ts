@@ -85,6 +85,7 @@ interface HubOptions {
   fetchFor: (account: Account) => Promise<typeof fetch>;
   now: () => number;
   drainTimeoutMs: number;
+  threadChoice?: (threadId: string) => Promise<string | null>;
   getParentRoute: () => ParentPool | null;
   onAccountsChanged: () => void;
   onUpstreamError: (provider: PoolProvider, error: unknown) => void;
@@ -220,7 +221,15 @@ export class AccountPoolHub {
     routePath: string,
   ): Promise<Response> {
     const adapter = this.adapter(provider);
-    const hostId = await this.authenticate(request);
+    const token =
+      request.headers.get("x-bb-account-pool-token") ??
+      readBearer(request.headers.get("authorization"));
+    const scoped = token
+      ? /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{1,200})$/.exec(token)
+      : null;
+    const hostId = scoped
+      ? await this.options.hubTokens.authenticate(scoped[1]!)
+      : await this.authenticate(request);
     if (hostId === null) {
       return adapter.errorResponse(401, "Invalid Account Pooler bearer token.");
     }
@@ -238,6 +247,7 @@ export class AccountPoolHub {
       new Uint8Array(await request.arrayBuffer()),
       adapter,
       hostId,
+      provider === "codex" ? (scoped?.[2] ?? null) : null,
     );
   }
 
@@ -482,6 +492,7 @@ export class AccountPoolHub {
     body: Uint8Array,
     adapter: ProviderAdapter,
     hostId: string,
+    threadId: string | null,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
     const attempted = new Set<string>();
@@ -497,7 +508,14 @@ export class AccountPoolHub {
     const accounts = (await this.options.accounts.list()).filter(
       (account) => account.provider === adapter.provider,
     );
-    const candidateIds = new Set(accounts.map((account) => account.id));
+    const choice = threadId
+      ? await this.options.threadChoice?.(threadId)
+      : null;
+    const candidateIds = new Set(
+      accounts
+        .filter((account) => !choice || account.id === choice)
+        .map((account) => account.id),
+    );
     const parsed = adapter.parseRequest(body, request.headers);
     const family = parsed.family;
     const affinityKey =
@@ -521,6 +539,8 @@ export class AccountPoolHub {
           previousAccountId,
           routing,
           signal,
+          threadId !== null && !choice,
+          Boolean(choice),
         );
         if (
           !usageRefreshed &&
@@ -817,6 +837,11 @@ export class AccountPoolHub {
         }
       }
       signal.throwIfAborted();
+      if (choice && !failure)
+        return adapter.errorResponse(
+          503,
+          "The selected Codex account is unavailable.",
+        );
       return failure === null
         ? this.noEligibleResponse(accounts, family, adapter)
         : adapter.errorResponse(
@@ -941,6 +966,8 @@ export class AccountPoolHub {
     previousAccountId: string | null,
     routing: RoutingAttempt,
     signal: AbortSignal,
+    preferWeekly: boolean,
+    manual: boolean,
   ): Promise<SelectedAccount | null> {
     const accounts = (await this.options.accounts.list()).sort(
       (left, right) => left.priority - right.priority,
@@ -1028,21 +1055,33 @@ export class AccountPoolHub {
         candidates.find((candidate) => candidate.account.id === account.id),
       )
       .find((candidate) => candidate !== undefined);
+    const weekly = (candidate: (typeof candidates)[number]) =>
+      candidate.quota.limitWindows.find(
+        (window) =>
+          window.windowMinutes === 10080 &&
+          (window.resetAt === null || window.resetAt > now),
+      )?.utilization ?? Infinity;
+    const preferred =
+      boundAccountId === null &&
+      previousAccountId === null &&
+      activeAccount !== undefined &&
+      unattempted.includes(activeAccount)
+        ? activeAccount
+        : next;
+    const leastUsed = preferWeekly
+      ? candidates.reduce<typeof preferred>(
+          (best, item) => (!best || weekly(item) < weekly(best) ? item : best),
+          preferred,
+        )
+      : preferred;
     const selected =
       bound !== undefined && isUnattempted(bound)
         ? bound
-        : (inherited ??
-          (boundAccountId === null &&
-          previousAccountId === null &&
-          activeAccount !== undefined &&
-          unattempted.includes(activeAccount)
-            ? activeAccount
-            : next) ??
-          null);
+        : (inherited ?? leastUsed ?? null);
     if (selected === null) return null;
     if (routing.active === null)
       routing.pinnedAccountId = boundAccountId ?? inherited?.account.id ?? null;
-    if (affinityKey !== null && binding === undefined) {
+    if (!manual && affinityKey !== null && binding === undefined) {
       binding = { accountId: selected.account.id, lastUsedAt: now };
       this.affinityBindings.set(affinityKey, binding);
     }
@@ -1088,6 +1127,7 @@ export class AccountPoolHub {
       ...selected,
       keepAffinity: selected.account.id === routing.pinnedAccountId,
       accept: () => {
+        if (manual) return;
         if (rebind && this.affinityBindings.get(affinityKey) === binding) {
           const accepted = {
             accountId: selected.account.id,
@@ -1568,6 +1608,7 @@ export function createHub(options: {
   profileUrl?: string;
   drainTimeoutMs?: number;
   maxAffinityBindings?: number;
+  threadChoice?: (threadId: string) => Promise<string | null>;
   getParentRoute?: () => ParentPool | null;
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
@@ -1602,6 +1643,7 @@ export function createHub(options: {
     fetchFor: options.fetchFor ?? (async () => options.fetch ?? fetch),
     now: options.now ?? Date.now,
     drainTimeoutMs: options.drainTimeoutMs ?? 60_000,
+    threadChoice: options.threadChoice,
     getParentRoute: options.getParentRoute ?? (() => null),
     onAccountsChanged: options.onAccountsChanged ?? (() => {}),
     onUpstreamError: options.onUpstreamError ?? (() => {}),

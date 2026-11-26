@@ -891,6 +891,33 @@ export function registerPoolCli(
               };
             }),
         }),
+        "thread choose": cliCommand({
+          summary: "Choose a Codex account for a thread, or restore auto",
+          positionals: [
+            { name: "thread-id", description: "BB Codex thread" },
+            { name: "account", description: "Account id or auto" },
+          ],
+          options: { json: JSON_OPTION },
+          run: (input) =>
+            attempt(async () => {
+              const threadId = input.positionals["thread-id"];
+              const account = input.positionals.account;
+              if (!threadId || !account)
+                throw new Error(
+                  "Usage: bb pool thread choose <thread-id> <account-id|auto>",
+                );
+              const selected = await operations.setCodexChoice(
+                threadId,
+                account === "auto" ? null : account,
+              );
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? json({ threadId, accountId: selected })
+                  : (selected ?? "auto") + "\n",
+              };
+            }),
+        }),
         bypass: cliCommand({
           summary: "Bypass Account Pooler routing for one thread",
           positionals: [

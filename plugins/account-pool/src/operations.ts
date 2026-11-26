@@ -341,6 +341,29 @@ export class PoolOperations {
     return { ...token, hostName: host.name };
   }
 
+  async codexChoice(threadId: string): Promise<string | null> {
+    return this.routing.codexChoice(threadId);
+  }
+
+  async setCodexChoice(
+    threadId: string,
+    accountId: string | null,
+  ): Promise<string | null> {
+    if (accountId !== null) {
+      const account = await this.accounts.get(accountId);
+      if (!account?.enabled || account.provider !== "codex")
+        throw new Error("Select an enabled Codex account.");
+      if (
+        (await this.parentStatus())?.mode === "proxy" ||
+        (await this.routing.isBypassed(threadId)) ||
+        !(await this.routing.isProviderEnabled("codex"))
+      )
+        throw new Error("This thread must use the local Codex pool.");
+    }
+    await this.routing.setCodexChoice(threadId, accountId);
+    return this.routing.codexChoice(threadId);
+  }
+
   async setBypass(
     threadId: string,
     bypassed: boolean,

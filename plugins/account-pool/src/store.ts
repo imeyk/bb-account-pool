@@ -706,6 +706,22 @@ export class RoutingStore {
     private readonly now: () => number = Date.now,
   ) {}
 
+  async codexChoice(threadId: string): Promise<string | null> {
+    return z
+      .string()
+      .uuid()
+      .nullable()
+      .parse((await this.kv.get(`codex-choice:${threadId}`)) ?? null);
+  }
+
+  async setCodexChoice(
+    threadId: string,
+    accountId: string | null,
+  ): Promise<void> {
+    if (accountId === null) await this.kv.delete(`codex-choice:${threadId}`);
+    else await this.kv.set(`codex-choice:${threadId}`, accountId);
+  }
+
   async isBypassed(threadId: string): Promise<boolean> {
     return (await this.kv.get(this.bypassKey(threadId))) === true;
   }
