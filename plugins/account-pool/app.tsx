@@ -2114,13 +2114,8 @@ function LoginDialog({
   );
 }
 
-function CodexChoice({
-  threadId,
-  running,
-}: {
-  threadId: string;
-  running: boolean;
-}) {
+function CodexChoice({ threadId }: { threadId: string | null }) {
+  const composer = useComposer();
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [choice, setChoice] = useState<string | null>(null);
@@ -2130,11 +2125,11 @@ function CodexChoice({
     let active = true;
     Promise.all([
       rpc.call("account.list", null),
-      rpc.call("thread.choice", { threadId }),
+      threadId === null ? null : rpc.call("thread.choice", { threadId }),
     ])
       .then(([list, value]) => {
         if (!active) return;
-        setAccounts(list.filter((a) => a.provider === "codex" && a.enabled));
+        setAccounts(list.filter((a) => a.provider === "codex"));
         setChoice(value);
         setBusy(false);
       })
@@ -2146,12 +2141,17 @@ function CodexChoice({
     };
   }, [rpc, threadId]);
   async function choose(value: string) {
+    if (threadId === null) {
+      setChoice(value || null);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       setChoice(
         await rpc.call("thread.choose", { threadId, accountId: value || null }),
       );
+      composer.experimental_closePopup();
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -2159,52 +2159,74 @@ function CodexChoice({
     }
   }
   return (
-    <label>
-      Аккаунт{" "}
-      <select
-        aria-label="Аккаунт Codex"
-        disabled={busy || running}
-        value={choice ?? ""}
-        onChange={(event) => void choose(event.target.value)}
-      >
-        <option value="">Авто</option>
-        {choice && !accounts.some((a) => a.id === choice) && (
-          <option value={choice}>Недоступен</option>
-        )}
-        {accounts.map((a) => {
-          const weekly = a.limitWindows.find(
-            (w) => w.windowMinutes === 10080,
-          )?.utilization;
-          return (
-            <option key={a.id} value={a.id}>
-              {a.label}
-              {weekly != null ? ` (${Math.round(weekly * 100)}%)` : ""}
-            </option>
-          );
-        })}
-      </select>
+    <div className="flex flex-wrap items-center gap-2 p-2">
+      <label>
+        Аккаунт{" "}
+        <select
+          aria-label="Аккаунт Codex"
+          disabled={busy || composer.isRunning}
+          value={choice ?? ""}
+          onChange={(event) => void choose(event.target.value)}
+        >
+          <option value="">Авто</option>
+          {choice && !accounts.some((a) => a.id === choice) && (
+            <option value={choice}>Недоступен</option>
+          )}
+          {accounts.map((a) => {
+            const weekly = a.limitWindows.find(
+              (w) => w.windowMinutes === 10080,
+            )?.utilization;
+            return (
+              <option key={a.id} value={a.id} disabled={!a.enabled}>
+                {a.label}
+                {weekly != null ? ` (${Math.round(weekly * 100)}%)` : ""}
+                {!a.enabled && " - отключён"}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      {threadId === null && (
+        <Button
+          disabled={busy || composer.isSubmittingBlocked}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await composer.submit(
+                choice ? { experimental_data: { accountId: choice } } : {},
+              );
+              composer.experimental_closePopup();
+            } catch (reason) {
+              setError(String(reason));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Отправить
+        </Button>
+      )}
       {error && <span role="alert">{error}</span>}
-    </label>
+    </div>
   );
 }
 
 function ComposerChoice() {
   const composer = useComposer();
-  return composer.scope.kind === "thread" &&
-    composer.selection?.providerId === "codex" ? (
-    <CodexChoice
-      key={composer.scope.threadId}
-      threadId={composer.scope.threadId}
-      running={composer.isRunning}
-    />
-  ) : null;
+  if (
+    composer.scope.kind === "queued-message" ||
+    composer.selection?.providerId !== "codex"
+  )
+    return null;
+  const id = composer.scope.kind === "thread" ? composer.scope.threadId : null;
+  return <CodexChoice key={composer.key} threadId={id} />;
 }
 
 export default definePluginApp((app) => {
   app.composer.customize({
     id: "codex-account",
-    scopes: ["thread"],
-    actions: [{ id: "choice", component: ComposerChoice }],
+    scopes: ["thread", "new-thread"],
     experimental_popups: [
       {
         id: "account-choice",

@@ -13,7 +13,10 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makeMessageDispatchHookContext,
+} from "@get-bb/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   accountSchema,
@@ -1038,7 +1041,19 @@ describe("Account Pool plugin", () => {
       return response.status;
     };
     await choose("one", fixture.account.id);
-    await choose("two", second.id);
+    const dispatch =
+      fixture.host.harness.registrations.hooks["message.dispatch"]!;
+    const firstMessage = (accountId: string) =>
+      makeMessageDispatchHookContext({
+        thread: { id: "two", providerId: "codex" },
+        experimental_submission: {
+          pluginId: "account-pool",
+          data: { accountId },
+        },
+      });
+    expect(await dispatch(firstMessage(second.id))).toEqual({
+      action: "proceed",
+    });
     expect(await call("one")).toBe(200);
     expect(await call("two")).toBe(200);
     expect(await call("three")).toBe(200);
@@ -1055,6 +1070,9 @@ describe("Account Pool plugin", () => {
     ]);
     await choose("one", second.id);
     await rpc.callRpc("account.disable", { id: second.id });
+    expect(await dispatch(firstMessage(second.id))).toMatchObject({
+      action: "reject",
+    });
     expect(await call("one")).toBe(503);
     await rpc.callRpc("account.disable", { id: fixture.account.id });
     expect(await call("one")).toBe(503);

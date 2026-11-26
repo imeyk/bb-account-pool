@@ -315,6 +315,33 @@ export function createAccountPoolPlugin(
       createRpcHandlers(operations, login, codexLogin, config),
     );
     registerPoolCli(bb, operations, login, codexLogin, config);
+    bb.experimental_hooks.on("message.dispatch", async (context) => {
+      const submission = context.experimental_submission;
+      if (submission?.pluginId !== bb.pluginId) return { action: "proceed" };
+      const choice = z
+        .object({ accountId: z.string().uuid() })
+        .strict()
+        .safeParse(submission.data);
+      if (!choice.success || context.thread.providerId !== "codex") {
+        return {
+          action: "reject",
+          message: "Выберите доступный аккаунт Codex.",
+        };
+      }
+      try {
+        await operations.setCodexChoice(
+          context.thread.id,
+          choice.data.accountId,
+        );
+        return { action: "proceed" };
+      } catch (error) {
+        return {
+          action: "reject",
+          message:
+            error instanceof Error ? error.message : "Ошибка выбора аккаунта.",
+        };
+      }
+    });
     const canServe = async (provider: PoolProvider): Promise<boolean> => {
       if (!(await operations.isRoutingEnabled(provider))) return false;
       if (proxyingParent() !== null && availability !== null) {

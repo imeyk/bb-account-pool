@@ -155,7 +155,7 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
     limitWindows: [claudeWindow("secondary", 0.22)],
   });
   const choose = vi.fn(async () => codex.id);
-  const action = app.composerCustomizations[0]!.actions![0]!;
+  const action = app.composerCustomizations[0]!.experimental_popups![0]!;
   const slot = renderSlot(
     action,
     {},
@@ -179,6 +179,34 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
       threadId: "one",
       accountId: codex.id,
     }),
+  );
+});
+
+it("sends a new thread draft with the explicitly selected account from the plus menu", async () => {
+  const codex = account({ provider: "codex" });
+  const registration = app.composerCustomizations[0]!;
+  const popup = registration.experimental_popups![0]!;
+  expect(registration.scopes).toContain("new-thread");
+  const slot = renderSlot(
+    popup,
+    {},
+    {
+      composer: {
+        scope: { kind: "new-thread", projectId: null },
+        selection: { providerId: "codex" },
+        text: "hello",
+      },
+      rpc: { "account.list": () => [codex] },
+    },
+  );
+  expect(registration.plusMenu![0]!.label).toBe("Аккаунт Codex");
+  await slot.findByRole("option", { name: new RegExp(codex.label) });
+  fireEvent.change(slot.getByRole("combobox"), { target: { value: codex.id } });
+  fireEvent.click(slot.getByRole("button", { name: "Отправить" }));
+  await waitFor(() =>
+    expect(slot.inspection.composer.submits).toEqual([
+      { experimental_data: { accountId: codex.id } },
+    ]),
   );
 });
 
