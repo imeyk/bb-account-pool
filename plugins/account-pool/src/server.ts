@@ -353,7 +353,14 @@ export function createAccountPoolPlugin(
         const { threadId } = context;
         const bypassed =
           threadId !== null && (await routing.isBypassed(threadId));
-        if (!bypassed && (await canServe(provider))) {
+        const manualLocalChoice =
+          !bypassed &&
+          provider === "codex" &&
+          threadId !== null &&
+          parentPool === null &&
+          (await operations.isRoutingEnabled(provider)) &&
+          (await routing.codexChoice(threadId)) !== null;
+        if (!bypassed && (manualLocalChoice || (await canServe(provider)))) {
           const token = await hubTokens.forHost(context.hostId);
           if (threadId !== null) {
             await bb.storage.kv.set(`retry-route:${threadId}`, provider);

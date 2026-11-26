@@ -1056,6 +1056,8 @@ describe("Account Pool plugin", () => {
     await choose("one", second.id);
     await rpc.callRpc("account.disable", { id: second.id });
     expect(await call("one")).toBe(503);
+    await rpc.callRpc("account.disable", { id: fixture.account.id });
+    expect(await call("one")).toBe(503);
     expect(accountsSeen).toHaveLength(5);
   });
 
