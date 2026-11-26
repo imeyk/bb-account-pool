@@ -138,9 +138,9 @@ export function createRpcHandlers(
   config: AccountPoolConfigController,
 ): PluginRpcHandlers<typeof accountPoolRpcContract> {
   return {
-    "thread.choice": ({ threadId }) => operations.codexChoice(threadId),
+    "thread.choice": ({ threadId }) => operations.threadChoice(threadId),
     "thread.choose": ({ threadId, accountId }) =>
-      operations.setCodexChoice(threadId, accountId),
+      operations.setThreadChoice(threadId, accountId),
     "account.add": (input) => operations.add(input),
     "account.list": () => operations.list(),
     "account.remove": async ({ id }) => ({

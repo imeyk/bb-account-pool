@@ -706,7 +706,7 @@ export class RoutingStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async codexChoice(threadId: string): Promise<string | null> {
+  async threadChoice(threadId: string): Promise<string | null> {
     return z
       .string()
       .uuid()
@@ -714,7 +714,7 @@ export class RoutingStore {
       .parse((await this.kv.get(`codex-choice:${threadId}`)) ?? null);
   }
 
-  async setCodexChoice(
+  async setThreadChoice(
     threadId: string,
     accountId: string | null,
   ): Promise<void> {

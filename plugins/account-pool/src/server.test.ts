@@ -988,6 +988,46 @@ describe("Account Pool plugin", () => {
     },
   );
 
+  it("routes the first Claude handoff message to the chosen account and rejects mismatched providers", async () => {
+    const seen: string[] = [];
+    const fixture = await createFixture({
+      upstreamUrl: "https://upstream.example",
+      options: {
+        fetch: async (_url, init) => {
+          seen.push(new Headers(init?.headers).get("x-api-key") ?? "");
+          return Response.json({});
+        },
+      },
+    });
+    const second = await addApiAccount(fixture, "sk-second");
+    const hook = fixture.host.harness.registrations.hooks["message.dispatch"]!;
+    const dispatch = (providerId: string) =>
+      hook(
+        makeMessageDispatchHookContext({
+          thread: { id: "claude-destination", providerId },
+          experimental_submission: {
+            pluginId: "account-pool",
+            data: { accountId: second.id },
+          },
+        }),
+      );
+    const beforeChoice = await resolveToken(
+      fixture.host,
+      "host-one",
+      "claude-destination",
+    );
+    expect(await dispatch("codex")).toMatchObject({ action: "reject" });
+    expect(await dispatch("claude-code")).toMatchObject({ action: "proceed" });
+    const response = await fixture.host.harness.behavior.fetchHttp(
+      "POST",
+      "/v1/messages",
+      { headers: authHeaders(beforeChoice), body: "{}" },
+    );
+    await response.text();
+    expect(response.status).toBe(200);
+    expect(seen.at(-1)).toBe("sk-second");
+  });
+
   it("keeps manual Codex choices local and ranks auto threads by weekly usage", async () => {
     const accountsSeen: string[] = [];
     const fixture = await createOAuthRequestFixture(
@@ -2299,7 +2339,7 @@ describe("Account Pool plugin", () => {
       },
       {
         name: "BB_ACCOUNT_POOL_PARENT_TOKEN",
-        value: fixture.key,
+        value: fixture.key.split(".")[0],
         reason: "Account Pooler hub token for this machine",
       },
     ]);

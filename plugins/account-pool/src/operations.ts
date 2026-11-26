@@ -341,27 +341,32 @@ export class PoolOperations {
     return { ...token, hostName: host.name };
   }
 
-  async codexChoice(threadId: string): Promise<string | null> {
-    return this.routing.codexChoice(threadId);
+  async threadChoice(threadId: string): Promise<string | null> {
+    return this.routing.threadChoice(threadId);
   }
 
-  async setCodexChoice(
+  async setThreadChoice(
     threadId: string,
     accountId: string | null,
+    provider?: PoolProvider,
   ): Promise<string | null> {
     if (accountId !== null) {
       const account = await this.accounts.get(accountId);
-      if (!account?.enabled || account.provider !== "codex")
-        throw new Error("Select an enabled Codex account.");
+      if (!account?.enabled)
+        throw new Error("Аккаунт отключён. Включите его перед выбором.");
+      if (provider && account.provider !== provider)
+        throw new Error("Выбранный аккаунт принадлежит другому провайдеру.");
       if (
         (await this.parentStatus())?.mode === "proxy" ||
         (await this.routing.isBypassed(threadId)) ||
-        !(await this.routing.isProviderEnabled("codex"))
+        !(await this.routing.isProviderEnabled(account.provider))
       )
-        throw new Error("This thread must use the local Codex pool.");
+        throw new Error(
+          "Для этого чата требуется локальная маршрутизация через Account Pooler.",
+        );
     }
-    await this.routing.setCodexChoice(threadId, accountId);
-    return this.routing.codexChoice(threadId);
+    await this.routing.setThreadChoice(threadId, accountId);
+    return this.routing.threadChoice(threadId);
   }
 
   async setBypass(

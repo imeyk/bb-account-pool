@@ -892,9 +892,9 @@ export function registerPoolCli(
             }),
         }),
         "thread choose": cliCommand({
-          summary: "Choose a Codex account for a thread, or restore auto",
+          summary: "Choose a pooled account for a thread, or restore auto",
           positionals: [
-            { name: "thread-id", description: "BB Codex thread" },
+            { name: "thread-id", description: "BB thread" },
             { name: "account", description: "Account id or auto" },
           ],
           options: { json: JSON_OPTION },
@@ -906,7 +906,7 @@ export function registerPoolCli(
                 throw new Error(
                   "Usage: bb pool thread choose <thread-id> <account-id|auto>",
                 );
-              const selected = await operations.setCodexChoice(
+              const selected = await operations.setThreadChoice(
                 threadId,
                 account === "auto" ? null : account,
               );

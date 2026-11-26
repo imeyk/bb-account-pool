@@ -16,7 +16,7 @@ The pool waits once on the same account for short temporary rate limits. Longer 
 
 Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. Nested BB servers can use the parent pool.
 
-Open the composer’s + menu and select "Аккаунт Codex". In a new thread, enter the prompt first and send it from the account picker. In an existing thread, choosing an account saves it for the next request. Auto prefers the lowest observed weekly usage for new conversations. CLI: `bb pool thread choose <thread-id> <account-id|auto>`.
+Open the composer’s + menu and select "Аккаунт". The menu groups pool accounts by provider. A different provider uses BB’s model selection and continues in a new thread through its native handoff. In a new thread, enter the prompt first and send it from the account picker. In an existing thread, choosing an account saves it for the next request. Auto prefers the lowest observed weekly usage for new conversations. CLI: `bb pool thread choose <thread-id> <account-id|auto>`.
 
 ## Requirements
 

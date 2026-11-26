@@ -178,11 +178,18 @@ export class AccountPoolHub {
     await this.stop();
   }
 
-  async authenticate(request: Request): Promise<string | null> {
-    const token =
+  private credentials(request: Request) {
+    const presented =
       request.headers.get("x-bb-account-pool-token") ??
       readBearer(request.headers.get("authorization"));
-    return this.options.hubTokens.authenticate(token);
+    const scoped = presented?.match(
+      /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{1,200})$/,
+    );
+    return { token: scoped?.[1] ?? presented, threadId: scoped?.[2] ?? null };
+  }
+
+  async authenticate(request: Request): Promise<string | null> {
+    return this.options.hubTokens.authenticate(this.credentials(request).token);
   }
 
   async replaceSecret(accountId: string, secret: AccountSecret): Promise<void> {
@@ -221,15 +228,8 @@ export class AccountPoolHub {
     routePath: string,
   ): Promise<Response> {
     const adapter = this.adapter(provider);
-    const token =
-      request.headers.get("x-bb-account-pool-token") ??
-      readBearer(request.headers.get("authorization"));
-    const scoped = token
-      ? /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{1,200})$/.exec(token)
-      : null;
-    const hostId = scoped
-      ? await this.options.hubTokens.authenticate(scoped[1]!)
-      : await this.authenticate(request);
+    const { token, threadId } = this.credentials(request);
+    const hostId = await this.options.hubTokens.authenticate(token);
     if (hostId === null) {
       return adapter.errorResponse(401, "Invalid Account Pooler bearer token.");
     }
@@ -247,7 +247,7 @@ export class AccountPoolHub {
       new Uint8Array(await request.arrayBuffer()),
       adapter,
       hostId,
-      provider === "codex" ? (scoped?.[2] ?? null) : null,
+      threadId,
     );
   }
 
@@ -539,7 +539,7 @@ export class AccountPoolHub {
           previousAccountId,
           routing,
           signal,
-          threadId !== null && !choice,
+          adapter.provider === "codex" && threadId !== null && !choice,
           Boolean(choice),
         );
         if (
@@ -840,7 +840,7 @@ export class AccountPoolHub {
       if (choice && !failure)
         return adapter.errorResponse(
           503,
-          "The selected Codex account is unavailable.",
+          "The selected account is unavailable.",
         );
       return failure === null
         ? this.noEligibleResponse(accounts, family, adapter)

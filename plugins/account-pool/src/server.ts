@@ -180,7 +180,7 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
-      threadChoice: (id) => routing.codexChoice(id),
+      threadChoice: (id) => routing.threadChoice(id),
       onUpstreamError: (provider, error) =>
         bb.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -322,16 +322,21 @@ export function createAccountPoolPlugin(
         .object({ accountId: z.string().uuid() })
         .strict()
         .safeParse(submission.data);
-      if (!choice.success || context.thread.providerId !== "codex") {
+      const provider =
+        context.thread.providerId === "claude-code"
+          ? "claude"
+          : context.thread.providerId;
+      if (!choice.success || (provider !== "codex" && provider !== "claude")) {
         return {
           action: "reject",
-          message: "Выберите доступный аккаунт Codex.",
+          message: "Выберите доступный аккаунт провайдера.",
         };
       }
       try {
-        await operations.setCodexChoice(
+        await operations.setThreadChoice(
           context.thread.id,
           choice.data.accountId,
+          provider,
         );
         return { action: "proceed" };
       } catch (error) {
@@ -382,11 +387,10 @@ export function createAccountPoolPlugin(
           threadId !== null && (await routing.isBypassed(threadId));
         const manualLocalChoice =
           !bypassed &&
-          provider === "codex" &&
           threadId !== null &&
           parentPool === null &&
           (await operations.isRoutingEnabled(provider)) &&
-          (await routing.codexChoice(threadId)) !== null;
+          (await routing.threadChoice(threadId)) !== null;
         if (!bypassed && (manualLocalChoice || (await canServe(provider)))) {
           const token = await hubTokens.forHost(context.hostId);
           if (threadId !== null) {
@@ -426,7 +430,7 @@ export function createAccountPoolPlugin(
         : null;
     bb.providers.experimental_contributeEnv(
       "claude-code",
-      contributeFor("claude", async (token) => [
+      contributeFor("claude", async (token, threadId) => [
         {
           name: "ANTHROPIC_BASE_URL",
           value: { serverPath: HUB_BASE_PATH },
@@ -434,7 +438,7 @@ export function createAccountPoolPlugin(
         },
         {
           name: "ANTHROPIC_AUTH_TOKEN",
-          value: token,
+          value: threadId && !proxyingParent() ? `${token}.${threadId}` : token,
           reason: "Account Pooler hub token for this machine",
         },
         {

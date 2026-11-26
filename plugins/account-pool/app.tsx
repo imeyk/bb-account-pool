@@ -28,6 +28,7 @@ import {
   experimental_copyToClipboard,
   useBbNavigate,
   useComposer,
+  useSdk,
   useRealtime,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
@@ -2114,23 +2115,27 @@ function LoginDialog({
   );
 }
 
-function CodexChoice({ threadId }: { threadId: string | null }) {
+function AccountChoice({ threadId }: { threadId: string | null }) {
   const composer = useComposer();
+  const sdk = useSdk();
   const rpc = useRpc<typeof accountPoolRpcContract>();
-  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
+  const [status, setStatus] = useState<PoolStatus | null>(null);
+  const [originalProvider, setOriginalProvider] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     Promise.all([
-      rpc.call("account.list", null),
-      threadId === null ? null : rpc.call("thread.choice", { threadId }),
+      rpc.call("status.get", null),
+      threadId ? rpc.call("thread.choice", { threadId }) : null,
+      threadId ? sdk.threads.get({ threadId }) : null,
     ])
-      .then(([list, value]) => {
+      .then(([pool, saved, thread]) => {
         if (!active) return;
-        setAccounts(list.filter((a) => a.provider === "codex"));
-        setChoice(value);
+        setStatus(pool);
+        setChoice(saved);
+        setOriginalProvider(thread?.providerId ?? null);
         setBusy(false);
       })
       .catch((reason) => {
@@ -2139,88 +2144,199 @@ function CodexChoice({ threadId }: { threadId: string | null }) {
     return () => {
       active = false;
     };
-  }, [rpc, threadId]);
-  async function choose(value: string) {
-    if (threadId === null) {
-      setChoice(value || null);
-      return;
-    }
+  }, [rpc, sdk, threadId]);
+
+  async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
     try {
-      setChoice(
-        await rpc.call("thread.choose", { threadId, accountId: value || null }),
-      );
-      composer.experimental_closePopup();
+      await action();
     } catch (reason) {
-      setError(String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
   }
+  const providerId = (account: AccountSummary) =>
+    account.provider === "claude" ? "claude-code" : "codex";
+  const selected = status?.accounts.find((a) => a.id === choice);
+  const switchThread = Boolean(
+    threadId && selected && providerId(selected) !== originalProvider,
+  );
+  const locked = busy || composer.isRunning;
+  async function choose(account: AccountSummary | null) {
+    if (threadId && (!account || providerId(account) === originalProvider)) {
+      if (account && composer.selection?.providerId !== originalProvider) {
+        const settled = await composer.setSelection({
+          providerId: providerId(account),
+        });
+        if (settled.providerId !== originalProvider)
+          throw new Error("Провайдер недоступен на этой машине.");
+      }
+      await rpc.call("thread.choose", {
+        threadId,
+        accountId: account?.id ?? null,
+      });
+      composer.experimental_closePopup();
+    }
+    setChoice(account?.id ?? null);
+  }
   return (
-    <div className="flex flex-wrap items-center gap-2 p-2">
-      <label>
-        Аккаунт{" "}
-        <select
-          aria-label="Аккаунт Codex"
-          disabled={busy || composer.isRunning}
-          value={choice ?? ""}
-          onChange={(event) => void choose(event.target.value)}
-        >
-          <option value="">Авто</option>
-          {choice && !accounts.some((a) => a.id === choice) && (
-            <option value={choice}>Недоступен</option>
-          )}
-          {accounts.map((a) => {
-            const weekly = a.limitWindows.find(
-              (w) => w.windowMinutes === 10080,
-            )?.utilization;
-            return (
-              <option key={a.id} value={a.id} disabled={!a.enabled}>
-                {a.label}
-                {weekly != null ? ` (${Math.round(weekly * 100)}%)` : ""}
-                {!a.enabled && " - отключён"}
-              </option>
-            );
-          })}
-        </select>
-      </label>
-      {threadId === null && (
-        <Button
-          disabled={busy || composer.isSubmittingBlocked}
-          onClick={async () => {
-            setBusy(true);
-            setError("");
-            try {
-              await composer.submit(
-                choice ? { experimental_data: { accountId: choice } } : {},
+    <div
+      className="flex w-full min-w-0 flex-col gap-1 p-1.5"
+      aria-label="Выбор аккаунта"
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full justify-start gap-2"
+        disabled={locked}
+        aria-pressed={choice === null}
+        onClick={() => void run(() => choose(null))}
+      >
+        <Icon name="Layers" />
+        Авто
+        {choice === null && (
+          <Icon name="Check" className="ml-auto text-primary" />
+        )}
+      </Button>
+      {(["codex", "claude"] as const).map((provider) => {
+        const accounts =
+          status?.accounts.filter((a) => a.provider === provider) ?? [];
+        if (!accounts.length || !status) return null;
+        const routed = status.routing[provider];
+        return (
+          <section key={provider} className="border-t pt-1">
+            <div className="flex items-center justify-between px-2 py-1 text-xs text-muted-foreground">
+              <span>{provider === "claude" ? "Claude Code" : "Codex"}</span>
+              {!routed && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() =>
+                    void run(async () => {
+                      await rpc.call("routing.set", {
+                        provider,
+                        enabled: true,
+                      });
+                      setStatus(await rpc.call("status.get", null));
+                    })
+                  }
+                >
+                  Включить пул
+                </Button>
+              )}
+            </div>
+            {accounts.map((a) => {
+              const weekly = a.limitWindows.find(
+                (w) => w.windowMinutes === 10080,
+              )?.utilization;
+              return (
+                <div className="flex min-w-0 items-center" key={a.id}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="min-w-0 flex-1 justify-start gap-2"
+                    disabled={locked || !a.enabled || !routed}
+                    aria-pressed={choice === a.id}
+                    onClick={() => void run(() => choose(a))}
+                  >
+                    <Icon name="UserRound" />
+                    <span className="truncate">{a.label}</span>
+                    {weekly != null && (
+                      <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                        {Math.round(weekly * 100)}%
+                      </span>
+                    )}
+                    {choice === a.id && (
+                      <Icon name="Check" className="text-primary" />
+                    )}
+                  </Button>
+                  {!a.enabled && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={locked}
+                      aria-label={`Включить аккаунт ${a.label}`}
+                      onClick={() =>
+                        void run(async () => {
+                          await rpc.call("account.enable", { id: a.id });
+                          setStatus(await rpc.call("status.get", null));
+                        })
+                      }
+                    >
+                      Включить
+                    </Button>
+                  )}
+                </div>
               );
-              composer.experimental_closePopup();
-            } catch (reason) {
-              setError(String(reason));
-            } finally {
-              setBusy(false);
+            })}
+          </section>
+        );
+      })}
+      {(threadId === null || switchThread) && (
+        <div className="flex flex-col gap-2 border-t p-2">
+          {switchThread && (
+            <p className="text-xs text-muted-foreground">
+              BB продолжит разговор в новом чате выбранного провайдера.
+            </p>
+          )}
+          <Button
+            size="sm"
+            disabled={
+              locked ||
+              composer.isSubmittingBlocked ||
+              (choice !== null && !selected?.enabled)
             }
-          }}
-        >
-          Отправить
-        </Button>
+            onClick={() =>
+              void run(async () => {
+                if (
+                  selected &&
+                  composer.selection?.providerId !== providerId(selected)
+                ) {
+                  const settled = await composer.setSelection({
+                    providerId: providerId(selected),
+                  });
+                  if (
+                    settled.providerId !== providerId(selected) ||
+                    !settled.model
+                  )
+                    throw new Error(
+                      "Для этого провайдера нет доступной модели.",
+                    );
+                }
+                await composer.submit(
+                  choice ? { experimental_data: { accountId: choice } } : {},
+                );
+                composer.experimental_closePopup();
+              })
+            }
+          >
+            {switchThread ? "Продолжить в новом чате" : "Отправить"}
+          </Button>
+        </div>
       )}
-      {error && <span role="alert">{error}</span>}
+      {error && (
+        <p className="px-2 text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
 
 function ComposerChoice() {
   const composer = useComposer();
-  if (
-    composer.scope.kind === "queued-message" ||
-    composer.selection?.providerId !== "codex"
-  )
-    return null;
-  const id = composer.scope.kind === "thread" ? composer.scope.threadId : null;
-  return <CodexChoice key={composer.key} threadId={id} />;
+  if (composer.scope.kind === "queued-message") return null;
+  return (
+    <AccountChoice
+      key={composer.key}
+      threadId={
+        composer.scope.kind === "thread" ? composer.scope.threadId : null
+      }
+    />
+  );
 }
 
 export default definePluginApp((app) => {
@@ -2230,15 +2346,15 @@ export default definePluginApp((app) => {
     experimental_popups: [
       {
         id: "account-choice",
-        label: "Аккаунт Codex",
+        label: "Аккаунт",
         component: ComposerChoice,
       },
     ],
     plusMenu: [
       {
         id: "choose",
-        label: "Аккаунт Codex",
-        disabled: (composer) => composer.selection?.providerId !== "codex",
+        label: "Аккаунт",
+
         run: ({ composer }) => {
           composer.experimental_openPopup("account-choice");
         },

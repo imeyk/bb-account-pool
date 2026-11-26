@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type {
   AccountPoolConfig,
@@ -164,16 +165,19 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
         scope: { kind: "thread", threadId: "one" },
         selection: { providerId: "codex" },
       },
+      sdk: {
+        threads: {
+          get: async () => makeThreadResponse({ providerId: "codex" }),
+        },
+      },
       rpc: {
-        "account.list": () => [codex],
+        "status.get": () => status([codex]),
         "thread.choice": () => null,
         "thread.choose": choose,
       },
     },
   );
-  await slot.findByRole("option", { name: /22%/ });
-  const picker = slot.getByRole("combobox", { name: "Аккаунт Codex" });
-  fireEvent.change(picker, { target: { value: codex.id } });
+  fireEvent.click(await slot.findByRole("button", { name: /22%/ }));
   await waitFor(() =>
     expect(choose).toHaveBeenCalledWith({
       threadId: "one",
@@ -196,18 +200,62 @@ it("sends a new thread draft with the explicitly selected account from the plus 
         selection: { providerId: "codex" },
         text: "hello",
       },
-      rpc: { "account.list": () => [codex] },
+      rpc: { "status.get": () => status([codex]) },
     },
   );
-  expect(registration.plusMenu![0]!.label).toBe("Аккаунт Codex");
-  await slot.findByRole("option", { name: new RegExp(codex.label) });
-  fireEvent.change(slot.getByRole("combobox"), { target: { value: codex.id } });
+  expect(registration.plusMenu![0]!.label).toBe("Аккаунт");
+  fireEvent.click(
+    await slot.findByRole("button", { name: new RegExp(codex.label) }),
+  );
+  await waitFor(() =>
+    expect(
+      slot.getByRole("button", { name: "Отправить" }).hasAttribute("disabled"),
+    ).toBe(false),
+  );
   fireEvent.click(slot.getByRole("button", { name: "Отправить" }));
   await waitFor(() =>
     expect(slot.inspection.composer.submits).toEqual([
       { experimental_data: { accountId: codex.id } },
     ]),
   );
+});
+
+it("hands an existing Codex draft to a Claude account and keeps the original chat binding", async () => {
+  const claude = account();
+  const slot = renderSlot(
+    app.composerCustomizations[0]!.experimental_popups![0]!,
+    {},
+    {
+      composer: {
+        scope: { kind: "thread", threadId: "source" },
+        selection: { providerId: "codex", model: "test-model" },
+        text: "continue",
+      },
+      sdk: {
+        threads: {
+          get: async () => makeThreadResponse({ providerId: "codex" }),
+        },
+      },
+      rpc: {
+        "status.get": () => status([claude]),
+        "thread.choice": () => null,
+      },
+    },
+  );
+  fireEvent.click(
+    await slot.findByRole("button", { name: new RegExp(claude.label) }),
+  );
+  fireEvent.click(
+    await slot.findByRole("button", { name: "Продолжить в новом чате" }),
+  );
+  await waitFor(() =>
+    expect(slot.inspection.composer.submits).toEqual([
+      { experimental_data: { accountId: claude.id } },
+    ]),
+  );
+  expect(slot.inspection.composer.selections).toEqual([
+    { providerId: "claude-code" },
+  ]);
 });
 
 describe("Account Pool parent banner", () => {
