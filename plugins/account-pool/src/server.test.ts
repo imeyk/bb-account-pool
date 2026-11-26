@@ -10,6 +10,7 @@ import {
 } from "./usage-contract.js";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -745,6 +746,71 @@ describe("Account Pool plugin", () => {
     expect(await send()).toBeGreaterThanOrEqual(400);
     expect(received).toBe(1);
   });
+
+  it.each([
+    { scheme: "http", recovers: true },
+    { scheme: "http", recovers: false },
+    { scheme: "socks5", recovers: true },
+  ])(
+    "retries an unpinned request through the same $scheme proxy after a disconnect (recovers: $recovers)",
+    async ({ scheme, recovers }) => {
+      const attempts: number[] = [];
+      const reply =
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+      const proxy = net.createServer((socket) => {
+        attempts.push(performance.now());
+        const recoverNow = recovers && attempts.length === 3;
+        socket.once("data", () => {
+          if (scheme === "socks5") {
+            socket.write(Buffer.from([5, 0]));
+            socket.once("data", () => {
+              socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+              socket.once("data", () =>
+                recoverNow ? socket.end(reply) : socket.destroy(),
+              );
+            });
+          } else if (recoverNow) {
+            socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+            socket.once("data", () => socket.end(reply));
+          } else socket.destroy();
+        });
+      });
+      await new Promise<void>((resolve) =>
+        proxy.listen(0, "127.0.0.1", resolve),
+      );
+      cleanups.push(
+        () => new Promise<void>((resolve) => proxy.close(() => resolve())),
+      );
+      const address = proxy.address();
+      if (!address || typeof address === "string")
+        throw new Error("Missing proxy port");
+      const direct = vi.fn(async () => new Response("direct"));
+      const fixture = await createFixture({
+        upstreamUrl: "http://provider.invalid",
+        priority: 1,
+        options: { fetch: direct },
+      });
+      const rpc = fixture.host.harness.behavior;
+      await addApiAccount(fixture, "sk-fallback", 2);
+      await rpc.callRpc("account.setProxy", {
+        id: fixture.account.id,
+        proxy: `${scheme}://127.0.0.1:${address.port}`,
+      });
+      direct.mockClear();
+      const response = await rpc.fetchHttp("POST", "/v1/messages", {
+        headers: authHeaders(fixture.key),
+        body: JSON.stringify({ model: "claude", messages: [] }),
+      });
+      const body = await response.text();
+      expect(attempts).toHaveLength(3);
+      expect(attempts[1]! - attempts[0]!).toBeGreaterThanOrEqual(990);
+      expect(attempts[2]! - attempts[1]!).toBeGreaterThanOrEqual(1990);
+      expect(response.status).toBe(recovers ? 200 : 502);
+      if (recovers) expect(body).toBe("ok");
+      expect(direct).not.toHaveBeenCalled();
+    },
+    10000,
+  );
 
   it.each([true, false])(
     "fails closed on a missing proxy file with another account enabled = %s",

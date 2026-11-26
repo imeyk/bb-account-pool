@@ -1,5 +1,6 @@
 import {
   EnvHttpProxyAgent,
+  Pool,
   ProxyAgent,
   Socks5ProxyAgent,
   type Dispatcher,
@@ -94,6 +95,31 @@ function fetchWithDispatcher(dispatcher: Dispatcher): typeof fetch {
   };
 }
 
+function createHttpTunnelPool(
+  origin: string | URL,
+  options: Pool.Options,
+): Pool {
+  const connectTunnel = options.connect;
+  if (typeof connectTunnel !== "function")
+    throw new Error("Missing proxy tunnel connector.");
+  return new Pool(origin, {
+    ...options,
+    connect(target, callback) {
+      connectTunnel(target, (error, socket) => {
+        if (error && transportErrorCode(error) === "UND_ERR_SOCKET") {
+          callback(
+            Object.assign(new Error("Proxy tunnel closed during setup."), {
+              code: "ECONNRESET",
+            }),
+            null,
+          );
+        } else if (error) callback(error, null);
+        else callback(null, socket);
+      });
+    },
+  });
+}
+
 export function createUpstreamTransport() {
   const dispatcher = new EnvHttpProxyAgent({ allowH2: false });
   const upstreamFetch = fetchWithDispatcher(dispatcher);
@@ -114,7 +140,11 @@ export function createUpstreamTransport() {
           url.protocol = "socks5:";
           agent = new Socks5ProxyAgent(url);
         } else {
-          agent = new ProxyAgent({ uri: proxyUrl, allowH2: false });
+          agent = new ProxyAgent({
+            uri: proxyUrl,
+            allowH2: false,
+            factory: createHttpTunnelPool,
+          });
         }
       } catch {
         return async () => {

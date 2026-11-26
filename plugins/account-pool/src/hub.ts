@@ -666,7 +666,7 @@ export class AccountPoolHub {
         const retryTransient = async (
           retryAfter: string | null,
         ): Promise<boolean> => {
-          if (!selected.keepAffinity) return false;
+          if (!selected.keepAffinity && !requireProxy) return false;
           const delayMs = transientRetryDelay(
             transientRetries,
             retryAfter,
