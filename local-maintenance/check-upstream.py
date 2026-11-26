@@ -1,5 +1,6 @@
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,12 @@ POOL = "plugins/account-pool"
 BASE = "refs/heads/local/upstream-base"
 FORK = "refs/heads/local/account-pool"
 REPO = "https://github.com/get-bb/bb"
+PUBLIC = "https://github.com/imeyk/bb-account-pool"
+TRACKED = (POOL, "docs/configuration.md")
 STATE = ROOT / ".git" / "pool-update-plans"
 
 
-def verify_candidate(tree, log):
+def verify_candidate(tree, version, log):
     recipe = """set -eu
 mkdir /tmp/bb-candidate
 cd /tmp/bb-candidate
@@ -34,6 +37,23 @@ pnpm --filter @bb/plugin-build build
 pnpm --filter bb-plugin-account-pool typecheck
 pnpm --filter bb-plugin-account-pool prepare:bundled
 pnpm --filter bb-plugin-account-pool exec vitest run --maxWorkers=2
+artifact="/tmp/account-pool-bb-$BB_RELEASE_VERSION.tar.gz"
+tar -czf "$artifact" -C plugins/account-pool/.bundled-runtime .
+mkdir /tmp/unpacked
+cd /tmp/unpacked
+tar -xzf "$artifact"
+test -s skills/account-pool/references/flag-artwork-license.txt
+node -e '
+const fs = require("node:fs")
+const { bb } = require("./package.json")
+if (bb.name !== "Account Pooler (Fork)") throw Error("Unexpected plugin name")
+for (const entry of ["server", "app"]) {
+    const meta = require("./dist/" + entry + ".meta.json")
+    if (meta.pluginId !== "account-pool" || meta.builtWith.bbVersion !== process.env.BB_RELEASE_VERSION)
+        throw Error("Incompatible " + entry + " metadata")
+    if (!fs.statSync(bb[entry]).isFile()) throw Error("Missing " + entry)
+}'
+sha256sum "$artifact"
 """
     with log.open("wb") as report:
         with subprocess.Popen(["git", "archive", tree], cwd=ROOT, stdout=subprocess.PIPE) as archive:
@@ -41,6 +61,7 @@ pnpm --filter bb-plugin-account-pool exec vitest run --maxWorkers=2
                 result = subprocess.run([
                     "docker", "run", "--rm", "-i", "--label", "io.bb.cleanup=temporary",
                     "--cpus=2", "--memory=5g", "--pids-limit=512",
+                    "--env", f"BB_RELEASE_VERSION={version}",
                     "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623",
                     "timeout", "680", "sh", "-c", recipe,
                 ], stdin=archive.stdout, stdout=report, stderr=report, timeout=740)
@@ -59,7 +80,7 @@ def rev(ref):
 
 
 def changed(left, right):
-    return git("diff", "--name-only", left, right, "--", POOL).decode().splitlines()
+    return git("diff", "--name-only", left, right, "--", *TRACKED).decode().splitlines()
 
 
 def save(path, body):
@@ -79,17 +100,22 @@ def check():
     git("fetch", "--quiet", "--depth=1", "--no-tags", REPO + ".git",
         f"+refs/tags/{tag}:refs/pool-monitor/release",
         "+refs/heads/main:refs/pool-monitor/main", timeout=100)
+    git("fetch", "--quiet", "--depth=1", "--no-tags", PUBLIC + ".git",
+        "+refs/heads/account-pool:refs/pool-monitor/public", timeout=100)
+    public = rev("refs/pool-monitor/public^{commit}")
     base, fork, release, main = [rev(ref + "^{commit}") for ref in
                                  (BASE, FORK, "refs/pool-monitor/release", "refs/pool-monitor/main")]
     local = changed(base, fork)
     released = changed(base, release)
     pending = changed(release, main)
-    state = json.dumps([base, fork, tag, release, rev(main + ":" + POOL)], ensure_ascii=False)
+    policy = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    state = json.dumps([policy, base, fork, tag, release, public,
+                        git("ls-tree", main, "--", *TRACKED).decode()])
     marker = STATE / "observed.json"
     force = sys.argv[1:] == ["--verify-current"]
     if not force and marker.exists() and marker.read_text() == state and (STATE / "latest.md").exists():
         return
-    patch = git("diff", "--binary", base, fork, "--", POOL)
+    patch = git("diff", "--binary", base, fork, "--", *TRACKED)
     with tempfile.TemporaryDirectory() as directory:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(directory) / "index"))
         git("read-tree", release, env=env)
@@ -104,17 +130,38 @@ def check():
     conflict = result.stderr.decode(errors="replace").strip() if result and result.returncode else ""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     title = f"Account Pooler - план для {tag}"
+    version = tag.removeprefix("desktop-v")
+    drift = changed(public, fork)
     lines = [f"# {title}", "", f"База форка `{base[:12]}`. Проверенный исходный релиз `{tag}` (`{release[:12]}`).",
              f"Локальный форк `{fork[:12]}`. Основная ветка BB `{main[:12]}`.",
              "", f"Файлов с изменениями в релизе относительно базы: {len(released)}.",
              f"Файлов с дополнительными изменениями в основной ветке: {len(pending)}.",
+             "", f"Публичная ветка [account-pool]({PUBLIC}/tree/{public}) проверена на `{public[:12]}`.",
              "", "## Действия", ""]
     if release != base:
         lines.append(f"1. Подготовить отдельную копию релиза `{tag}` и перенести локальные изменения")
         lines.append("2. Проверить сборку и тесты плагина, выбор аккаунта в двух чатах, адрес выхода каждого прокси и отказ при обрыве связи")
         lines.append("3. После приёмки записать точный SHA релиза в local/upstream-base и обновить local/account-pool")
     else:
-        lines.append("Установленная база форка соответствует последнему стабильному релизу.")
+        lines.append("База исходников форка соответствует последнему стабильному релизу.")
+    if drift:
+        lines += ["", "Перед переносом разобрать расхождения публичной и локальной версий.", ""] + [
+            f"- `{path}`" for path in drift]
+    else:
+        lines += ["", "Плагин и docs/configuration.md в публичной и локальной ветках совпадают."]
+    lines += ["", "## Приёмка перед выпуском", "",
+              "- Проверить выбор аккаунта в двух тредах, переход между провайдерами с выбором модели и ручное закрепление аккаунта",
+              "- В Advanced проверить последовательную ротацию и выбор по наименьшему известному недельному расходу среди доступных аккаунтов провайдера",
+              "- На ПК и телефоне проверить селектор в меню +, иконки провайдеров и графический флаг страны в селекторе и настройках",
+              "- Проверить редактирование сохранённого прокси с маскировкой секретов, тест соединения, страну и фактический IP выхода",
+              "- При обрыве до начала ответа проверить две повторные попытки через тот же прокси, отсутствие прямого соединения и отсутствие повтора после начала потока",
+              "", "## Подготовка публикации и установки", "",
+              "- Сохранить монорепозиторий, историю upstream, SDK, общий UI, инструменты сборки и lock-файл в публичной ветке account-pool",
+              "- Обновить README форка под принятый тег BB, сверить команды сборки и ссылки на плагин, руководство и лицензии",
+              "- Перенести только публичные правки поверх чистой истории, исключить local-maintenance, журналы, секреты, внутренние идентификаторы и .github/workflows",
+              f"- После приёмки подготовить GitHub Release с архивом `account-pool-bb-{version}.tar.gz` из `{POOL}/.bundled-runtime/`, указать совместимую версию BB, SHA-256 итогового файла и инструкции установки и отката",
+              "- До переключения сохранить исходный пакет для этой версии BB и проверить восстановление на тестовой установке",
+              "", "Публикация и переключение рабочей установки выполняются отдельно после приёмки."]
     if pending:
         lines.append("\nДо релиза проверить перечисленные изменения из main на пересечение с локальными доработками.")
     if main_check is not None and main_check.returncode:
@@ -131,10 +178,10 @@ def check():
     failed = False
     if tree:
         log = STATE / f"{stamp}-build.log"
-        previous = STATE / f"{release}-{tree}.ok"
+        previous = STATE / f"{release}-{tree}-{policy}.ok"
         if force or not previous.exists():
             try:
-                passed = verify_candidate(tree, log)
+                passed = verify_candidate(tree, version, log)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 with log.open("a") as stream:
                     stream.write(str(exc) + "\n")
@@ -145,8 +192,8 @@ def check():
             passed = True
             log = Path(previous.read_text())
         failed = not passed
-        lines += ["## Проверка кандидата", "", "Сборка и тесты прошли." if passed else
-                  "Сборка или тесты не прошли. Перед переносом разобрать ошибку в журнале.",
+        lines += ["## Проверка кандидата", "", "Сборка, тесты и проверка распакованного архива для целевой версии BB прошли." if passed else
+                  "Проверка кандидата завершилась ошибкой. Подробности доступны в журнале.",
                   "", f"[Журнал проверки]({log})", ""]
     body = "\n".join(lines)
     save(STATE / f"{stamp}.md", body)
