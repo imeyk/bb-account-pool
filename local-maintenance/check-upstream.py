@@ -24,7 +24,7 @@ mkdir /tmp/bb-candidate
 cd /tmp/bb-candidate
 tar xf -
 corepack enable pnpm
-pnpm --filter bb-plugin-account-pool... install --frozen-lockfile --ignore-scripts
+pnpm --filter bb-plugin-account-pool... --filter @bb/app... install --frozen-lockfile --ignore-scripts --child-concurrency=2
 pnpm --filter bb-plugin-account-pool... rebuild better-sqlite3 esbuild
 pnpm --filter @bb/process-utils generate:profile-worker
 pnpm --filter @get-bb/plugin-sdk build
@@ -129,7 +129,7 @@ def check():
             lines += ["", "## " + name, ""] + [f"- `{path}`" for path in files]
     lines += ["", f"[Релиз BB]({REPO}/releases/tag/{tag})", ""]
     failed = False
-    if tree and (base != release or force):
+    if tree:
         log = STATE / f"{stamp}-build.log"
         previous = STATE / f"{release}-{tree}.ok"
         if force or not previous.exists():
