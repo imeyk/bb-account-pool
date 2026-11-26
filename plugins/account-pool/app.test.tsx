@@ -155,6 +155,7 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
   const codex = account({
     provider: "codex",
     limitWindows: [claudeWindow("secondary", 0.22)],
+    proxy: { scheme: "socks5", host: "proxy.invalid:1080" },
   });
   const choose = vi.fn(async () => codex.id);
   const action = app.composerCustomizations[0]!.experimental_popups![0]!;
@@ -172,13 +173,36 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
         },
       },
       rpc: {
-        "status.get": () => status([codex]),
+        "status.get": () =>
+          status([
+            codex,
+            account({
+              id: "22222222-2222-4222-8222-222222222222",
+              label: "Direct account",
+            }),
+          ]),
+        "account.proxyExit": () => ({ country: "DE", ip: "192.0.2.1" }),
         "thread.choice": () => null,
         "thread.choose": choose,
       },
     },
   );
-  fireEvent.click(await slot.findByRole("button", { name: /22%/ }));
+  const flag = await slot.findByRole("img", {
+    name: "Страна прокси: Германия",
+  });
+  expect(flag.textContent).toBe("🇩🇪");
+  expect(flag.closest("button")).toBe(
+    slot.getByRole("button", { name: /22%/ }),
+  );
+  expect(
+    slot
+      .getByRole("button", { name: "Direct account" })
+      .querySelector('[role="img"]'),
+  ).toBeNull();
+  expect(
+    slot.rpcCalls.filter((call) => call.method === "account.proxyExit"),
+  ).toEqual([{ method: "account.proxyExit", input: { id: codex.id } }]);
+  fireEvent.click(slot.getByRole("button", { name: /22%/ }));
   await waitFor(() =>
     expect(choose).toHaveBeenCalledWith({
       threadId: "one",

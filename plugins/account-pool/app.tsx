@@ -965,7 +965,7 @@ function ProxyInput({
   );
 }
 
-function ProxyLocation({ id, fallback }: { id: string; fallback: string }) {
+function useProxyExit(id: string) {
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const [exit, setExit] = useState<ProxyExit | undefined>(undefined);
   useEffect(() => {
@@ -987,10 +987,36 @@ function ProxyLocation({ id, fallback }: { id: string; fallback: string }) {
       clearInterval(timer);
     };
   }, [id, rpc]);
+  return exit;
+}
+
+const countryNames = new Intl.DisplayNames(["ru"], {
+  type: "region",
+  fallback: "none",
+});
+
+function ProxyCountryFlag({ id }: { id: string }) {
+  const country = useProxyExit(id)?.country;
+  if (!country || !/^[A-Z]{2}$/.test(country) || country === "ZZ") return null;
+  const name = countryNames.of(country);
+  if (!name) return null;
+  const flag = String.fromCodePoint(
+    ...Array.from(country, (letter) => 0x1f1e6 + letter.charCodeAt(0) - 65),
+  );
+  const label = `Страна прокси: ${name}`;
+  return (
+    <span className="shrink-0" role="img" aria-label={label} title={label}>
+      {flag}
+    </span>
+  );
+}
+
+function ProxyLocation({ id, fallback }: { id: string; fallback: string }) {
+  const exit = useProxyExit(id);
   return (
     <span className="break-all">
       {exit
-        ? `Прокси · ${new Intl.DisplayNames(["ru"], { type: "region" }).of(exit.country)} · ${exit.ip}`
+        ? `Прокси · ${countryNames.of(exit.country) ?? exit.country} · ${exit.ip}`
         : `Прокси · ${fallback} · ${exit === undefined ? "проверяется" : "выходной IP неизвестен"}`}
     </span>
   );
@@ -2527,6 +2553,12 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
                   >
                     <Icon name="UserRound" />
                     <span className="truncate">{a.label}</span>
+                    {a.proxy && (
+                      <ProxyCountryFlag
+                        key={a.proxy.scheme + a.proxy.host}
+                        id={a.id}
+                      />
+                    )}
                     {weekly != null && (
                       <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                         {Math.round(weekly * 100)}%
