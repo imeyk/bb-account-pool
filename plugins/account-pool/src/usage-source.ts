@@ -37,6 +37,11 @@ export function usagePlan(
 }
 
 function accountKey(account: AccountSummary): string | null {
+  if (account.provider === "antigravity") {
+    return account.googleAccountId
+      ? `google:antigravity:${account.googleAccountId}`
+      : null;
+  }
   return account.provider === "codex"
     ? account.codexAccountId
       ? `openai:chatgpt:${account.codexAccountId}`
@@ -64,10 +69,19 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
           resources: accounts.map((account) => ({
             id: account.id,
             accountKey: accountKey(account),
-            providerId: account.provider === "claude" ? "claude-code" : "codex",
+            providerId:
+              account.provider === "claude"
+                ? "claude-code"
+                : account.provider === "antigravity"
+                  ? "acp-antigravity"
+                  : "codex",
             label:
               account.email ??
-              (account.provider === "claude" ? "Claude Code" : "Codex"),
+              (account.provider === "claude"
+                ? "Claude Code"
+                : account.provider === "antigravity"
+                  ? "Antigravity"
+                  : "Codex"),
             scope: { kind: "shared" as const },
           })),
         };
@@ -127,11 +141,17 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
           for (const [family, window] of Object.entries(account.familyWeekly)) {
             if (window !== null)
               add(
-                `weekly:${family}`,
-                `Weekly · ${family}`,
+                account.provider === "antigravity"
+                  ? `model:${family.replace(/^antigravity:/u, "")}`
+                  : `weekly:${family}`,
+                account.provider === "antigravity"
+                  ? `Model · ${family.replace(/^antigravity:/u, "")}`
+                  : `Weekly · ${family}`,
                 window.utilization,
                 window.resetAt,
-                family,
+                account.provider === "antigravity"
+                  ? family.replace(/^antigravity:/u, "")
+                  : family,
               );
           }
           const plan = usagePlan(account);
@@ -146,7 +166,7 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
               ? null
               : "Usage could not be collected for this account. Try refreshing usage.") ??
             (checkFailure === "rate-limited"
-              ? `${account.provider === "claude" ? "Anthropic" : "OpenAI"} is rate-limiting usage checks for this account.`
+              ? `${account.provider === "claude" ? "Anthropic" : account.provider === "antigravity" ? "Google" : "OpenAI"} is rate-limiting usage checks for this account.`
               : checkFailure === "failed"
                 ? "Couldn’t check usage for this account."
                 : null) ??
@@ -156,7 +176,12 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
           return {
             id: account.id,
             accountKey: accountKey(account),
-            providerId: account.provider === "claude" ? "claude-code" : "codex",
+            providerId:
+              account.provider === "claude"
+                ? "claude-code"
+                : account.provider === "antigravity"
+                  ? "acp-antigravity"
+                  : "codex",
             label: account.label,
             scope: { kind: "shared" },
             observedAt: account.observedAt,

@@ -105,10 +105,11 @@ export class ParentAvailability {
   private async load(): Promise<PoolAvailability | null> {
     try {
       const response = await this.options.fetch(
-        `${this.options.parent.baseUrl}${AVAILABILITY_PATH}`,
+        `${this.options.parent.baseUrl}${AVAILABILITY_PATH}?providers=claude,codex,antigravity`,
         {
           method: "GET",
           headers: { [HUB_TOKEN_HEADER]: this.options.parent.token },
+          redirect: "error",
           signal: AbortSignal.timeout(AVAILABILITY_TIMEOUT_MS),
         },
       );

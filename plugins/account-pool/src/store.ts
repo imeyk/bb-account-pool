@@ -269,13 +269,24 @@ export class AccountStore {
     id: string,
     identity: Pick<
       Account,
-      "email" | "accountUuid" | "subscriptionType" | "rateLimitTier"
+      | "email"
+      | "accountUuid"
+      | "subscriptionType"
+      | "rateLimitTier"
+      | "googleAccountId"
+      | "antigravityProjectId"
     >,
   ): Promise<Account | null> {
     return this.update(id, (account) => ({
       ...account,
       email: identity.email ?? account.email,
       accountUuid: identity.accountUuid ?? account.accountUuid,
+      ...(identity.googleAccountId === undefined
+        ? {}
+        : { googleAccountId: identity.googleAccountId }),
+      ...(identity.antigravityProjectId === undefined
+        ? {}
+        : { antigravityProjectId: identity.antigravityProjectId }),
       subscriptionType: identity.subscriptionType ?? account.subscriptionType,
       rateLimitTier: identity.rateLimitTier ?? account.rateLimitTier,
     }));

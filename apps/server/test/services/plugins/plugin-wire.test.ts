@@ -1,5 +1,7 @@
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { PluginHttp } from "@get-bb/plugin-sdk";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import {
   afterAll,
   afterEach,
@@ -21,6 +23,92 @@ import { createMockHubSocket } from "../../helpers/mock-hub-socket.js";
 
 const BASE = "http://127.0.0.1:3334";
 const EVIL_ORIGIN = "https://evil.example";
+
+const HTTP_PATH_ROUTES = [
+  {
+    method: "post",
+    path: "/models/",
+    name: "prefix",
+    opts: { auth: "none", experimental_pathPrefix: true },
+  },
+  {
+    method: "POST",
+    path: "/models/nested/",
+    name: "nested",
+    opts: { auth: "none", experimental_pathPrefix: true },
+  },
+  {
+    method: "POST",
+    path: "/models/protected",
+    name: "protected",
+    opts: { auth: "token" },
+  },
+  { method: "POST", path: "/literal/:model", name: "colon" },
+  { method: "POST", path: "/literal/*", name: "star" },
+] as const;
+
+const REJECTED_HTTP_PATH_ROUTES = [
+  ["/models/", { experimental_pathPrefix: true }, /already registered/],
+  ...[
+    "/missing-slash",
+    "//authority/",
+    "/:model/",
+    "/*/",
+    "/[ab]/",
+    "/{a,b}/",
+    "/@(a|b)/",
+    "/query?param=/",
+    "/hash#fragment/",
+    "/\\/",
+    "/./",
+    "/models/../",
+    "/%2e%2E/",
+    "/models%2F/",
+    "/%5C/",
+  ].map(
+    (path) =>
+      [path, { experimental_pathPrefix: true }, /literal URL path/] as const,
+  ),
+  ["/invalid/", { experimental_pathPrefix: false }, /must be true/],
+  ["/invalid/", { experimental_pathPrefix: "true" }, /must be true/],
+  ["/invalid/", { experimental_pathPrefix: null }, /must be true/],
+  ["/invalid/", { auth: null }, /invalid auth mode/],
+  ["/invalid/", { auth: "public" }, /invalid auth mode/],
+  ["/invalid/", "none", /must be an object/],
+  ["/invalid/", [], /must be an object/],
+  ["/invalid/", null, /must be an object/],
+] as const;
+
+function registerHttpPathFixtures(
+  http: PluginHttp,
+  routes: typeof HTTP_PATH_ROUTES,
+  rejectedRoutes: ReadonlyArray<readonly [string, unknown]>,
+): void {
+  for (const { method, path, name, ...options } of routes) {
+    http.route(
+      method,
+      path,
+      (context) => context.json({ name, url: context.req.url }),
+      "opts" in options ? options.opts : undefined,
+    );
+  }
+  const registrationErrors = rejectedRoutes.map(([path, opts]) => {
+    try {
+      Reflect.apply(http.route, http, [
+        "POST",
+        path,
+        () => new Response(),
+        opts,
+      ]);
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  });
+  http.route("GET", "/registration-errors", (context) =>
+    context.json(registrationErrors),
+  );
+}
 
 const WIRE_SOURCE = `
   import { defineRpcContract, experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
@@ -54,7 +142,10 @@ const WIRE_SOURCE = `
       invalidates: (input: any) => ["item:" + input.id],
     },
   });
+  ${registerHttpPathFixtures.toString()}
   export default function plugin(bb: any) {
+    registerHttpPathFixtures(bb.http, ${JSON.stringify(HTTP_PATH_ROUTES)},
+      ${JSON.stringify(REJECTED_HTTP_PATH_ROUTES.map(([path, opts]) => [path, opts]))});
     bb.http.route("GET", "/hello", (c: any) => c.json({ message: "hello v1" }));
     bb.http.route("POST", "/echo", async (c: any) =>
       c.json({ echoed: await c.req.json() }));
@@ -464,6 +555,104 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ open: true });
+  });
+
+  it("uses the same literal HTTP paths in core dispatch and the SDK fake host", async () => {
+    const fake = createFakePluginHost();
+    try {
+      registerHttpPathFixtures(
+        fake.bb.http,
+        HTTP_PATH_ROUTES,
+        REJECTED_HTTP_PATH_ROUTES.map(([path, opts]) => [path, opts]),
+      );
+      const base = `${BASE}/api/v1/plugins/wire/http`;
+      const cases = [
+        ["POST", "/literal/:model", "colon"],
+        ["POST", "/literal/*", "star"],
+        ["POST", "/literal/replacement", null],
+        ["POST", "/literal/replacement/child", null],
+        ["POST", "/models/", "prefix"],
+        ["POST", "/models/gemini:generateContent?alt=sse", "prefix"],
+        ["POST", "/models/gemini:streamGenerateContent?alt=sse&x=1", "prefix"],
+        ["POST", "/models/nested/gemini:generateContent", "nested"],
+        ["POST", "/models/nested-other/gemini:generateContent", "prefix"],
+        ["POST", "/models/protected", "protected"],
+        ["GET", "/models/gemini:generateContent", null],
+        ["POST", "/models", null],
+        ["POST", "/models-other/gemini:generateContent", null],
+        ["POST", "/models%2Fgemini:generateContent", null],
+      ] as const;
+
+      const protectedWithoutToken = await harness.app.request(
+        `${base}/models/protected`,
+        {
+          method: "POST",
+        },
+      );
+      expect(protectedWithoutToken.status).toBe(401);
+      const issued = await harness.app.request(
+        `${BASE}/api/v1/plugins/wire/token`,
+        { method: "POST" },
+      );
+      expect(issued.status).toBe(200);
+      const { token } = (await issued.json()) as { token: string };
+      for (const [method, path, expected] of cases) {
+        const headers = new Headers({ "content-type": "application/json" });
+        if (expected === "protected") headers.set("x-bb-plugin-token", token);
+        const coreResponse = await harness.app.request(`${base}${path}`, {
+          method,
+          headers,
+        });
+        if (expected === null) {
+          expect(coreResponse.status, `${method} ${path}`).toBe(404);
+          await expect(
+            fake.harness.behavior.fetchHttp(method, path, { headers }),
+          ).rejects.toThrow("no http route");
+          continue;
+        }
+        expect(coreResponse.status, `${method} ${path}`).toBe(200);
+        expect(await coreResponse.json()).toEqual({
+          name: expected,
+          url: `${base}${path}`,
+        });
+
+        const fakeResponse = await fake.harness.behavior.fetchHttp(
+          method,
+          path,
+          { headers },
+        );
+        expect(fakeResponse.status, `${method} ${path}`).toBe(200);
+        expect(await fakeResponse.json()).toEqual({
+          name: expected,
+          url: `http://localhost${path}`,
+        });
+      }
+
+      const registered = fake.harness.registrations.httpRoutes;
+      expect(registered[0]).toHaveProperty("experimental_pathPrefix", true);
+      expect(
+        registered.find((route) => route.path === "/models/protected")?.auth,
+      ).toBe("token");
+      for (const route of registered.slice(2)) {
+        expect(route).not.toHaveProperty("experimental_pathPrefix");
+      }
+      const [coreErrors, fakeErrors] = await Promise.all([
+        Promise.resolve(
+          harness.app.request(`${base}/registration-errors`),
+        ).then((res) => res.json()),
+        fake.harness.behavior
+          .fetchHttp("GET", "/registration-errors")
+          .then((res) => res.json()),
+      ]);
+      expect(coreErrors).toEqual(fakeErrors);
+      expect(fakeErrors).toEqual(
+        REJECTED_HTTP_PATH_ROUTES.map(([, , error]) =>
+          expect.stringMatching(error),
+        ),
+      );
+    } finally {
+      await fake.harness.lifecycle.dispose();
+    }
   });
 
   it("maps unknown route → 404, unknown plugin → 404, disabled plugin → 503", async () => {

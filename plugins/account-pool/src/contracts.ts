@@ -116,7 +116,11 @@ export const accountPoolConfigSetInputSchema = z
   .strict();
 
 export const poolAvailabilitySchema = z
-  .object({ claude: z.boolean(), codex: z.boolean() })
+  .object({
+    claude: z.boolean(),
+    codex: z.boolean(),
+    antigravity: z.boolean().default(false),
+  })
   .strict();
 
 export type PoolAvailability = z.infer<typeof poolAvailabilitySchema>;
@@ -124,6 +128,7 @@ export type PoolAvailability = z.infer<typeof poolAvailabilitySchema>;
 export const UNAVAILABLE_POOL: PoolAvailability = {
   claude: false,
   codex: false,
+  antigravity: false,
 };
 
 export type AccountPoolConfigSetInput = z.infer<
@@ -135,15 +140,20 @@ export interface AccountPoolConfigController {
   set: (input: AccountPoolConfigSetInput) => Promise<AccountPoolConfig>;
 }
 
-export const providerSchema = z.enum(["claude", "codex"]);
+export const providerSchema = z.enum(["claude", "codex", "antigravity"]);
 export type PoolProvider = z.infer<typeof providerSchema>;
 export const accountKindSchema = z.enum(["oauth", "api-key"]);
-export const modelFamilySchema = z.enum([
+export const claudeModelFamilySchema = z.enum([
   "fable",
   "sonnet",
   "opus",
   "haiku",
   "other",
+]);
+
+export const modelFamilySchema = z.union([
+  claudeModelFamilySchema,
+  z.string().regex(/^antigravity:[a-zA-Z0-9._/-]{1,200}$/u),
 ]);
 
 export type ModelFamily = z.infer<typeof modelFamilySchema>;
@@ -168,7 +178,7 @@ export const familyWeeklySchema = z
     haiku: familyQuotaSchema.nullable(),
     other: familyQuotaSchema.nullable(),
   })
-  .strict();
+  .catchall(familyQuotaSchema.nullable());
 
 export type FamilyWeekly = z.infer<typeof familyWeeklySchema>;
 
@@ -203,6 +213,8 @@ export const accountSchema = z
     email: z.string().email().nullable(),
     accountUuid: z.string().uuid().nullable().default(null),
     codexAccountId: z.string().min(1).optional(),
+    googleAccountId: z.string().min(1).optional(),
+    antigravityProjectId: z.string().min(1).optional(),
     subscriptionType: z.string().nullable(),
     rateLimitTier: z.string().nullable(),
     enabled: z.boolean(),
@@ -320,7 +332,7 @@ export const statusSchema = z
     hosts: z.array(hubTokenSummarySchema),
     accounts: z.array(accountSummarySchema),
     rotationMode: rotationModeSchema.default("weekly"),
-    routing: z.object({ claude: z.boolean(), codex: z.boolean() }).strict(),
+    routing: poolAvailabilitySchema,
     parent: z
       .object({
         baseUrl: z.string(),

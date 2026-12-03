@@ -16,7 +16,6 @@ import {
   bypassInputSchema,
   codexLoginPollInputSchema,
   loginCompleteInputSchema,
-  modelFamilySchema,
   loginTargetSchema,
   parentModeSchema,
   proxyCheckInputSchema,
@@ -30,7 +29,6 @@ import {
   type FamilyQuota,
   type LimitWindow,
   type LoginTarget,
-  type ModelFamily,
   type PoolProvider,
   type PoolStatus,
   type PoolStatusReport,
@@ -38,6 +36,7 @@ import {
 import type { PoolOperations } from "./operations.js";
 import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
+import type { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
 
 const DESCRIPTION = [
   "New automatic conversations prefer the lowest known weekly usage by default. Use bb pool rotation to show or change this choice.",
@@ -60,7 +59,7 @@ const PROXY_OPTION = {
 
 const PROVIDER_OPTION = {
   type: "enum",
-  values: ["claude", "codex"],
+  values: ["claude", "codex", "antigravity"],
   required: true,
   aliases: ["vendor"],
   description: "Provider this account belongs to",
@@ -89,8 +88,11 @@ function formatUtilization(value: number | null): string {
   return value === null ? "-" : `${Math.round(value * 100)}%`;
 }
 
-function familyLabel(family: ModelFamily): string {
-  return family[0]?.toUpperCase() + family.slice(1);
+function familyLabel(family: string): string {
+  const prefix = "antigravity:";
+  return family.startsWith(prefix)
+    ? family.slice(prefix.length)
+    : family.charAt(0).toUpperCase() + family.slice(1);
 }
 
 function formatWindowLabel(window: LimitWindow): string {
@@ -111,8 +113,8 @@ function formatLimitWindows(windows: readonly LimitWindow[]): string {
     .join("; ");
 }
 
-function formatFamilyQuota(quota: FamilyQuota | null): string {
-  if (quota === null) return "-";
+function formatFamilyQuota(quota: FamilyQuota | null | undefined): string {
+  if (quota == null) return "-";
   return [
     formatUtilization(quota.utilization),
     quota.status ?? "-",
@@ -123,9 +125,15 @@ function formatFamilyQuota(quota: FamilyQuota | null): string {
 
 function formatAccounts(accounts: readonly AccountSummary[]): string {
   if (accounts.length === 0) return "No accounts configured.";
-  const families = modelFamilySchema.options.filter((family) =>
-    accounts.some((account) => account.familyWeekly[family] !== null),
-  );
+  const families = [
+    ...new Set(
+      accounts.flatMap((account) =>
+        Object.entries(account.familyWeekly).flatMap(([family, quota]) =>
+          quota == null ? [] : [family],
+        ),
+      ),
+    ),
+  ];
   return [
     [
       "ID",
@@ -170,6 +178,9 @@ function formatStatus(status: PoolStatusReport): string {
   return [
     `Route: ${status.route}`,
     `Accepting: ${status.accepting}`,
+    `Routing: ${Object.entries(status.routing)
+      .map(([provider, enabled]) => `${provider}=${enabled ? "on" : "off"}`)
+      .join(", ")}`,
     `Enabled accounts: ${status.enabledAccountCount}`,
     `In flight: ${status.inFlight}`,
     "",
@@ -211,6 +222,7 @@ function formatParent(parent: PoolStatus["parent"]): string {
     `mode: ${parent.mode}`,
     `parentServes.claude: ${parent.availability.claude}`,
     `parentServes.codex: ${parent.availability.codex}`,
+    `parentServes.antigravity: ${parent.availability.antigravity ?? false}`,
   ].join("\n");
 }
 
@@ -252,7 +264,18 @@ export function registerPoolCli(
   login: ClaudeOAuthLogin,
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
+  antigravityLogin?: AntigravityOAuthLogin,
 ): void {
+  function browserLogin(provider: "claude" | "antigravity") {
+    if (provider === "claude") return login;
+    if (antigravityLogin === undefined) {
+      throw new PluginCliError("Antigravity sign-in is unavailable.", {
+        code: "antigravity_login_unavailable",
+      });
+    }
+    return antigravityLogin;
+  }
+
   async function startLogin(
     provider: PoolProvider,
     target: LoginTarget,
@@ -276,6 +299,23 @@ export function registerPoolCli(
             ].join("\n")}\n`,
       };
     }
+    if (provider === "antigravity") {
+      const { authorizeUrl, sessionId } =
+        await browserLogin(provider).start(target);
+      return {
+        exitCode: 0,
+        stdout: asJson
+          ? json({ ok: true, login: { authorizeUrl, sessionId } })
+          : [
+              "Open this URL to sign in to Antigravity with Google:",
+              authorizeUrl,
+              "",
+              "Copy the full redirect URL from the address bar, even if localhost displays a connection error. Pipe it to:",
+              `printf '%s\\n' "$ANTIGRAVITY_REDIRECT_URL" | bb pool account login-complete --provider antigravity --session ${sessionId} --code-stdin`,
+              "",
+            ].join("\n"),
+      };
+    }
     const started = await login.start(target);
     return {
       exitCode: 0,
@@ -296,23 +336,23 @@ export function registerPoolCli(
     defineCli({
       name: "pool",
       summary:
-        "Manage Claude and Codex accounts and inspect the Account Pooler hub",
+        "Manage Claude, Codex and Antigravity accounts and inspect the Account Pooler hub",
       description: DESCRIPTION,
       commands: {
         "account add": cliCommand({
           summary:
-            "Sign in to a Claude or Codex account, or add an Anthropic API key",
+            "Sign in to Claude, Codex or Antigravity, or add an Anthropic API key",
           description:
-            "--login prints the browser or device step and exits; finish it with `bb pool account login-complete` (Claude) or `bb pool account login-poll` (Codex).\nThe pool keeps its own login, separate from this machine's Claude Code or Codex login, so neither signs the other out.\nUse --proxy-stdin with --login. When using --api-key-stdin, add the proxy separately with `bb pool account proxy <id> --proxy-stdin`; stdin accepts one secret per command.",
+            "--login prints the browser or device step and exits. Finish with `bb pool account login-complete` (Claude or Antigravity) or `bb pool account login-poll` (Codex).\nThe pool keeps its own login, separate from the machine's provider login.\nUse --proxy-stdin with --login. When using --api-key-stdin, add the proxy separately with `bb pool account proxy <id> --proxy-stdin`; stdin accepts one secret per command.",
           unexpectedPositionalHint:
-            "the provider belongs in --provider <claude|codex>, not a bare argument",
+            "the provider belongs in --provider <claude|codex|antigravity>, not a bare argument",
           options: {
             provider: PROVIDER_OPTION,
             login: {
               type: "boolean",
               aliases: ["signin", "sign-in"],
               description:
-                "Start a browser (Claude) or device-code (Codex) login and print the next command",
+                "Start a browser (Claude or Antigravity) or device-code (Codex) login and print the next command",
             },
             "api-key": {
               type: "string",
@@ -449,7 +489,7 @@ export function registerPoolCli(
           summary:
             "Sign in again to an existing account, keeping its id, priority, enabled state, and pinned conversations",
           description:
-            "Use this when a login expired, was revoked, or was shared with another program. Prints the browser or device step and exits; finish it with `bb pool account login-complete` (Claude) or `bb pool account login-poll` (Codex). The new login must belong to the same account.",
+            "Use this when a login expired, was revoked, or was shared with another program. Finish with `bb pool account login-complete` (Claude or Antigravity) or `bb pool account login-poll` (Codex). The new login must belong to the same account.",
           aliases: ["account relogin", "account reauth"],
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
@@ -524,11 +564,17 @@ export function registerPoolCli(
           },
         }),
         "account login-complete": cliCommand({
-          summary: "Complete a Claude browser login with its manual code",
+          summary: "Complete a Claude or Antigravity browser login",
           description:
-            "Pipe the code the final login page shows:\n  printf '%s\\n' \"$CLAUDE_AUTH_CODE\" | bb pool account login-complete --session <id> --code-stdin",
+            "Use --code-stdin with the Claude authorization code or the full Antigravity redirect URL. For Antigravity add --provider antigravity.",
           options: {
             session: SESSION_OPTION,
+            provider: {
+              type: "enum",
+              values: ["claude", "antigravity"],
+              default: "claude",
+              description: "Provider that started this browser login",
+            },
             code: {
               type: "string",
               required: true,
@@ -536,7 +582,7 @@ export function registerPoolCli(
               stdin: true,
               aliases: ["pasted", "auth-code"],
               description:
-                "Manual callback code from the final login page. Unsafe: exposes the code in process arguments",
+                "Use --code-stdin for the authorization code or redirect URL to keep it out of process arguments",
             },
             json: JSON_OPTION,
           },
@@ -545,7 +591,9 @@ export function registerPoolCli(
               sessionId: input.options.session,
               pasted: input.options.code,
             });
-            const account = await login.complete(parsed);
+            const account = await browserLogin(input.options.provider).complete(
+              parsed,
+            );
             return {
               exitCode: 0,
               stdout: input.options.json
@@ -682,7 +730,7 @@ export function registerPoolCli(
           positionals: [
             {
               name: "provider",
-              description: "claude or codex",
+              description: "claude, codex or antigravity",
               required: true,
             },
             {
@@ -763,7 +811,7 @@ export function registerPoolCli(
           positionals: [
             {
               name: "provider",
-              description: "claude or codex",
+              description: "claude, codex or antigravity",
               required: true,
             },
           ],

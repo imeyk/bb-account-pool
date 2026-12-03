@@ -966,9 +966,14 @@ export type ExperimentalPluginWebSocketHandler = (
 ) => ExperimentalPluginWebSocketHandlers;
 
 export interface PluginHttp {
+  /** Available when this host implements experimental literal path-prefix routes. */
+  readonly experimental_supportsPathPrefix?: true;
   /**
    * Register an HTTP route, mounted at
-   * `/api/v1/plugins/<id>/http/<path>`. Auth modes (default "local"):
+   * `/api/v1/plugins/<id>/http/<path>`. Paths match literally and exactly by
+   * default. Set `experimental_pathPrefix: true` to match a literal path
+   * prefix ending in "/". Exact routes take precedence, then the longest
+   * matching prefix for the request method. Auth modes (default "local"):
    * - "local": Origin/Host must be a local BB app origin; non-GET requires
    *   content-type application/json (forces a CORS preflight).
    * - "token": requires the per-plugin token (`bb plugin token <id>`) via
@@ -979,13 +984,13 @@ export interface PluginHttp {
     method: string,
     path: string,
     handler: PluginHttpHandler,
-    opts?: { auth?: PluginHttpAuthMode },
+    opts?: { auth?: PluginHttpAuthMode; experimental_pathPrefix?: true },
   ): void;
 
   /**
    * Register a WebSocket route in the same `/http/` namespace as `route`.
    * A GET request upgrades only when it carries `Upgrade: websocket`.
-   * Auth modes and exact-path matching are identical to HTTP routes.
+   * Uses the HTTP auth modes and always matches the literal path exactly.
    */
   experimental_websocket(
     path: string,

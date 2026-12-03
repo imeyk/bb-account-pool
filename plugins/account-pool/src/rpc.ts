@@ -29,10 +29,12 @@ import {
   tokenRotateInputSchema,
   routingSetInputSchema,
   type AccountPoolConfigController,
+  providerSchema,
 } from "./contracts.js";
 import type { PoolOperations } from "./operations.js";
 import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
+import type { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
 import {
   requestFingerprintSchema,
   type RequestFingerprint,
@@ -109,7 +111,7 @@ export const accountPoolRpcContract = defineRpcContract({
   "routing.set": {
     input: routingSetInputSchema,
     output: z
-      .object({ provider: z.enum(["claude", "codex"]), enabled: z.boolean() })
+      .object({ provider: providerSchema, enabled: z.boolean() })
       .strict(),
   },
   "config.get": {
@@ -132,6 +134,14 @@ export const accountPoolRpcContract = defineRpcContract({
     input: loginTargetSchema,
     output: codexLoginStartSchema,
   },
+  "antigravityLogin.start": {
+    input: loginTargetSchema,
+    output: loginStartSchema,
+  },
+  "antigravityLogin.complete": {
+    input: loginCompleteInputSchema,
+    output: accountSchema,
+  },
   "codexLogin.poll": {
     input: codexLoginPollInputSchema,
     output: codexLoginPollSchema,
@@ -145,7 +155,7 @@ export const accountPoolRpcContract = defineRpcContract({
     output: statusSchema,
   },
   "request.latest": {
-    input: z.enum(["claude", "codex"]),
+    input: providerSchema,
     output: requestFingerprintSchema.nullable(),
   },
   "status.routedThreads": {
@@ -168,6 +178,7 @@ export function createRpcHandlers(
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
   latestRequest: (provider: PoolProvider) => RequestFingerprint | null,
+  antigravityLogin?: AntigravityOAuthLogin,
 ): PluginRpcHandlers<typeof accountPoolRpcContract> {
   return {
     "thread.choice": ({ threadId }) => operations.threadChoice(threadId),
@@ -213,6 +224,16 @@ export function createRpcHandlers(
     "config.set": (input) => config.set(input),
     "login.start": (target) => login.start(target),
     "login.complete": (input) => login.complete(input),
+    "antigravityLogin.start": (target) => {
+      if (!antigravityLogin)
+        throw new Error("Antigravity login is unavailable.");
+      return antigravityLogin.start(target);
+    },
+    "antigravityLogin.complete": (input) => {
+      if (!antigravityLogin)
+        throw new Error("Antigravity login is unavailable.");
+      return antigravityLogin.complete(input);
+    },
     "codexLogin.start": (target) => codexLogin.start(target),
     "codexLogin.poll": (input) => codexLogin.poll(input),
     "codexLogin.cancel": (input) => ({

@@ -5,9 +5,27 @@ import type {
   LimitWindow,
   LimitWindowSlot,
   ModelFamily,
+  FamilyQuota,
 } from "./contracts.js";
 
 const PREFIX = "anthropic-ratelimit-unified-";
+export const ANTIGRAVITY_QUOTA_TTL_MS = 10 * 60 * 1000;
+
+export function familyQuotaForRequest(
+  quota: Pick<AccountQuota, "familyWeekly">,
+  family: ModelFamily | null,
+  now: number,
+): FamilyQuota | null {
+  const observed =
+    family === null ? null : (quota.familyWeekly[family] ?? null);
+  if (
+    family?.startsWith("antigravity:") &&
+    observed &&
+    now - observed.observedAt >= ANTIGRAVITY_QUOTA_TTL_MS
+  )
+    return null;
+  return observed;
+}
 const SCOPED_HEADER =
   /^anthropic-ratelimit-unified-7d_(.+)-(utilization|reset|status)$/u;
 
@@ -170,8 +188,9 @@ interface QuotaWindow {
 function quotaWindows(
   quota: AccountQuota | AccountSummary,
   family: ModelFamily | null,
+  now: number,
 ): QuotaWindow[] {
-  const familyQuota = family === null ? null : quota.familyWeekly[family];
+  const familyQuota = familyQuotaForRequest(quota, family, now);
   return [
     ...quota.limitWindows,
     ...(familyQuota === null ? [] : [familyQuota]),
@@ -204,7 +223,7 @@ export function blockingResetAt(
   if (isUsageRestricted(quota, now))
     return quota.usageRestriction?.resetAt ?? null;
   let latest: number | null = null;
-  for (const window of quotaWindows(quota, family)) {
+  for (const window of quotaWindows(quota, family, now)) {
     if (!isRefusedWindow(window, now)) continue;
     if (window.resetAt === null) return null;
     latest = Math.max(latest ?? window.resetAt, window.resetAt);
@@ -219,7 +238,9 @@ export function isQuotaExhausted(
 ): boolean {
   return (
     isUsageRestricted(quota, now) ||
-    quotaWindows(quota, family).some((window) => isRefusedWindow(window, now))
+    quotaWindows(quota, family, now).some((window) =>
+      isRefusedWindow(window, now),
+    )
   );
 }
 
@@ -231,7 +252,7 @@ export function isPastThreshold(
 ): boolean {
   return (
     isUsageRestricted(quota, now) ||
-    quotaWindows(quota, family).some((window) =>
+    quotaWindows(quota, family, now).some((window) =>
       isWindowPastThreshold(window, threshold, now),
     )
   );

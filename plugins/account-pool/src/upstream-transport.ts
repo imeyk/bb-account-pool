@@ -41,7 +41,9 @@ export async function checkProxyConnection(
   const target =
     provider === "codex"
       ? "https://chatgpt.com/backend-api/codex/models"
-      : "https://api.anthropic.com/v1/models";
+      : provider === "antigravity"
+        ? "https://daily-cloudcode-pa.googleapis.com"
+        : "https://api.anthropic.com/v1/models";
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const transport = fetchVia ? null : createUpstreamTransport();

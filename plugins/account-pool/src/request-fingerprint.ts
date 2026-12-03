@@ -29,6 +29,7 @@ const headerNames = {
     "x-codex-window-id",
     "chatgpt-account-id",
   ],
+  antigravity: ["user-agent", "content-type", "accept", "x-goog-api-client"],
 } as const;
 
 export const requestFingerprintSchema = z
@@ -50,6 +51,14 @@ export function isModelRequest(
 ): boolean {
   if (init?.method !== "POST") return false;
   const url = input instanceof Request ? input.url : input;
+  if (provider === "antigravity") {
+    return (
+      URL.canParse(url) &&
+      /\/(?:v1internal:streamGenerateContent|v1internal:generateContent)$/u.test(
+        new URL(url).pathname,
+      )
+    );
+  }
   return (
     URL.canParse(url) &&
     new URL(url).pathname.endsWith(
@@ -173,7 +182,7 @@ export function captureRequestFingerprint(
         "x-codex-installation-id",
         "x-codex-window-id",
       ]);
-    } else {
+    } else if (provider === "claude") {
       const metadata = asRecord(payload.metadata);
       const userId =
         typeof metadata?.user_id === "string" ? metadata.user_id : null;
@@ -183,6 +192,14 @@ export function captureRequestFingerprint(
         "session_id",
       ]);
       values["system: cc_entrypoint"] = claudeEntrypoint(payload.system);
+    } else {
+      values.model =
+        typeof payload.model === "string" ? payload.model.slice(0, 200) : null;
+      values.project = masked(payload.project);
+      values.userAgent =
+        typeof payload.userAgent === "string"
+          ? payload.userAgent.slice(0, 200)
+          : null;
     }
   }
   return { sentAt, status, values };

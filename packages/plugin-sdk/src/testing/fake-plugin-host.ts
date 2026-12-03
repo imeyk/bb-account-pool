@@ -10,6 +10,7 @@ import {
   validateServerAccessProviderDeclaration,
   type NormalizedPluginEnvironmentComposition,
   adoptHttpRouteResponse,
+  matchHttpRoute,
   aiServiceAlreadyRegisteredMessage,
   pluginHookAlreadyRegisteredMessage,
   coerceStoredPluginSettingValue,
@@ -184,6 +185,7 @@ export interface FakeLogEntry {
 export interface FakeHttpRouteRecord {
   method: string;
   path: string;
+  experimental_pathPrefix?: true;
   auth: PluginHttpAuthMode;
   handler: PluginHttpHandler;
 }
@@ -882,6 +884,7 @@ function createFakePluginHostInternal(
     closeForReload(): Promise<void>;
   }>();
   const http: PluginHttp = {
+    experimental_supportsPathPrefix: true,
     route(method, path, handler, opts) {
       assertLive();
       const route = normalizeHttpRouteRegistration(
@@ -2037,22 +2040,22 @@ function createFakePluginHostInternal(
 
     async fetchHttp(method, path, init) {
       const normalizedMethod = String(method).toUpperCase();
-      const pathname = new URL(path, "http://plugin.test").pathname;
-      const route = httpRoutes.find(
-        (candidate) =>
-          candidate.method === normalizedMethod && candidate.path === pathname,
-      );
-      if (!route) {
-        throw new Error(
-          `no http route ${normalizedMethod} ${pathname} is registered — ` +
-            `registered: ${
-              httpRoutes.map((r) => `${r.method} ${r.path}`).join(", ") ||
-              "(none)"
-            }`,
-        );
-      }
       const app = new Hono();
-      app.on(route.method, route.path, async (context) => {
+      app.onError((error) => {
+        throw error;
+      });
+      app.all("*", async (context) => {
+        const pathname = context.req.path;
+        const route = matchHttpRoute(httpRoutes, context.req.method, pathname);
+        if (!route) {
+          throw new Error(
+            `no http route ${normalizedMethod} ${pathname} is registered — ` +
+              `registered: ${
+                httpRoutes.map((r) => `${r.method} ${r.path}`).join(", ") ||
+                "(none)"
+              }`,
+          );
+        }
         try {
           return adoptHttpRouteResponse(await route.handler(context));
         } catch (error) {

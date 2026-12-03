@@ -21,6 +21,31 @@
 
 ## Проверка допуска кандидата
 
+Для Antigravity добавлена отдельная проверка настоящего agy через локальный
+шлюз нового плагина. Из каталога plugins/account-pool запускается команда:
+
+```sh
+pnpm exec tsx scripts/antigravity-smoke.ts --binary <путь-к-agy> --output <путь-к-json>
+```
+
+Google заменён локальным тестовым ответом. Пользовательский вход не
+используется. Проверяются ответы нативного агента и окончательные заголовки
+при обоих значениях omitProviderClientBranding. Эта проверка не заменяет
+вход Google, проверку подписки и ручную приёмку на отдельном BB.
+
+Проверка настоящего HTTP dispatcher BB находится в
+apps/server/test/services/plugins/account-pool-antigravity.test.ts.
+Она поднимает временный BB, устанавливает тестовый плагин и запускает agy
+через TCP. Google заменён локальным сервером. Из корня репозитория:
+
+```sh
+BB_TEST_ANTIGRAVITY_BIN=<путь-к-agy> pnpm exec turbo run test --env-mode=loose --only --filter=@bb/server -- test/services/plugins/account-pool-antigravity.test.ts --maxWorkers=2 --testTimeout=60000
+```
+
+Без явного пути к бинарнику эта проверка пропускается. Режим env-mode=loose
+нужен для передачи переменной тестовому процессу. Обычный набор тестов пула
+не требует agy и не обращается к Google.
+
 Перед ручным переключением выполняется python3 local-maintenance/candidate-gate.py <latest.json> --acceptance <acceptance.json>. Команда проверяет контрольные суммы артефакта и метаданных, точные версии исходников, автоматические проверки и отдельную запись приемки. Сам сервер она не меняет.
 
 Запись приемки содержит artifactSha256, upstreamCommit, forkCommit, acceptedAt с часовым поясом и подтверждения manualUi, manualProxy, manualFingerprint. Эти подтверждения выставляются после проверки именно этого артефакта на отдельном BB. Без приемки, при подмене файла или неполных проверках команда возвращает ошибку.

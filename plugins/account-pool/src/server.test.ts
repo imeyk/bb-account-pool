@@ -2229,7 +2229,7 @@ describe("Account Pool plugin", () => {
       }),
     ).resolves.toBeNull();
     expect(host.harness.inspection.needsConfigurationMessages).toEqual([
-      "Add and enable a Claude or Codex account with `bb pool account add`.",
+      "Add and enable a Claude, Codex or Antigravity account with `bb pool account add`.",
     ]);
     const hello = helloResponse();
     expect(hello.status).toBe(200);
@@ -7208,7 +7208,11 @@ describe("Account Pool plugin", () => {
     const result = statusSchema.parse(
       await fixture.host.harness.behavior.callRpc("status.get", null),
     );
-    expect(result.routing).toEqual({ claude: false, codex: true });
+    expect(result.routing).toEqual({
+      claude: false,
+      codex: true,
+      antigravity: true,
+    });
   });
 
   it("records the selected account's last-use time and host", async () => {
@@ -9069,7 +9073,7 @@ describe("Account Pool nested proxy", () => {
     const parent = await startUpstream((request, response) => {
       expect(request.headers["x-bb-account-pool-token"]).toBe(PARENT_TOKEN);
       response.setHeader("content-type", "application/json");
-      if (request.url === "/availability")
+      if ((request.url ?? "").startsWith("/availability"))
         response.end(JSON.stringify({ claude: true, codex: true }));
       else {
         expect(request.url).toBe(

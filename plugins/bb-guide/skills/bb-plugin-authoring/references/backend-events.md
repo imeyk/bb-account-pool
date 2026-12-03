@@ -341,12 +341,20 @@ instead of rerunning the script. Provider-specific preparation runs inside
 
 ### bb.http — HTTP routes
 
-`bb.http.route(method, path, handler, { auth? })` mounts an exact-match route
-at `/api/v1/plugins/<id>/http/<path>`. The allowed methods are `GET`, `POST`,
+`bb.http.route(method, path, handler, { auth?, experimental_pathPrefix? })`
+mounts a route at `/api/v1/plugins/<id>/http/<path>`. The allowed methods are `GET`, `POST`,
 `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS`. The path must start with `/`.
-The router treats `:` and `*` as literal characters, not parameters or
-wildcards. The handler is a Hono handler:
-`(context) => Response | Promise<Response>`.
+By default the full path matches literally, including `:` and `*`.
+Check `bb.http.experimental_supportsPathPrefix === true` before requiring
+prefix matching; older hosts expose neither this capability nor the option.
+Set `experimental_pathPrefix: true` to match a literal prefix ending in `/`.
+A prefix excludes named or glob patterns, query strings, fragments,
+backslashes, and traversal segments. Register each method and path pair once.
+For a given method an exact match wins,
+followed by the longest matching prefix. For example, `/v1/models/` matches
+`/v1/models/name:generateContent` and excludes `/v1/models-extra/name`.
+The handler receives the actual request URL on its Hono context.
+
 Auth modes:
 
 - `"local"` (default) — accepts no `Origin` header or a trusted BB app origin.

@@ -74,7 +74,6 @@ import type {
   LimitWindow,
   LimitWindowSlot,
   LoginTarget,
-  ModelFamily,
   PoolAvailability,
   PoolProvider,
   PoolStatus,
@@ -90,7 +89,6 @@ import countryFlagImages from "./src/flags/countries.json";
 import {
   DEFAULT_ACCOUNT_POOL_CONFIG,
   limitWindowSlotSchema,
-  modelFamilySchema,
   proxyUrlSchema,
   proxyFieldsSchema,
   proxySchemeSchema,
@@ -107,7 +105,12 @@ import {
 type DialogState =
   | { kind: "account" | "priority" | "proxy" | "remove"; accountId: string }
   | { kind: "new-login"; provider: PoolProvider }
-  | { kind: "claude-login" | "codex-login"; target: LoginTarget }
+  | {
+      kind: "browser-login";
+      provider: "claude" | "antigravity";
+      target: LoginTarget;
+    }
+  | { kind: "codex-login"; target: LoginTarget }
   | { kind: "api-key" }
   | null;
 
@@ -146,14 +149,30 @@ const PROVIDERS: Array<{
     title: "Codex",
     description: "Codex threads route through these ChatGPT accounts.",
   },
+  {
+    id: "antigravity",
+    title: "Antigravity",
+    description: "Маршрутизация чатов Antigravity через аккаунты Google.",
+  },
 ];
-const FAMILY_LABELS: Record<ModelFamily, string> = {
+const FAMILY_LABELS: Readonly<Record<string, string>> = {
   fable: "Fable 7 day",
   sonnet: "Sonnet 7 day",
   opus: "Opus 7 day",
   haiku: "Haiku 7 day",
   other: "Other 7 day",
 };
+const ANTIGRAVITY_MODEL_PREFIX = "antigravity:";
+
+function providerTitle(provider: PoolProvider): string {
+  return PROVIDERS.find((item) => item.id === provider)?.title ?? provider;
+}
+
+function signInTitle(provider: PoolProvider): string {
+  return provider === "antigravity"
+    ? "Войти в Antigravity"
+    : `Sign in to ${providerTitle(provider)}`;
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -188,7 +207,7 @@ function parentHost(baseUrl: string): string {
 function parentBannerBody(parent: NonNullable<PoolStatus["parent"]>): string {
   const host = parentHost(parent.baseUrl);
   if (parent.mode !== "proxy") {
-    return `This server was started from a thread on ${host}. Turn this on to send Claude and Codex requests to its pool instead of using the accounts below.`;
+    return `This server was started from a thread on ${host}. Turn this on to send Claude, Codex and Antigravity requests to its pool instead of using the accounts below.`;
   }
   const served = PROVIDERS.filter(
     (provider) => parent.availability[provider.id],
@@ -199,10 +218,10 @@ function parentBannerBody(parent: NonNullable<PoolStatus["parent"]>): string {
   const missing = PROVIDERS.filter(
     (provider) => !parent.availability[provider.id],
   ).map((provider) => provider.title);
-  const routed = `${served.join(" and ")} requests are sent to the pool on ${host}.`;
+  const routed = `${new Intl.ListFormat("en").format(served)} requests are sent to the pool on ${host}.`;
   return missing.length === 0
     ? `${routed} Accounts on this server are not used while this is on.`
-    : `${routed} ${missing.join(" and ")} has no accounts there, so those requests fall back to their own credentials.`;
+    : `${routed} ${new Intl.ListFormat("en").format(missing)} ${missing.length === 1 ? "has" : "have"} no accounts there, so those requests fall back to their own credentials.`;
 }
 function percent(value: number | null): string {
   return value === null ? "—" : `${Math.round(value * 100)}%`;
@@ -308,8 +327,10 @@ function SettingsBadge({ children }: { children: ReactNode }) {
   );
 }
 
-function agentProviderId(provider: string): string {
-  return provider === "claude" ? "claude-code" : provider;
+function agentProviderId(provider: PoolProvider): string {
+  if (provider === "claude") return "claude-code";
+  if (provider === "antigravity") return "acp-antigravity";
+  return provider;
 }
 
 function ProviderLabel({
@@ -331,12 +352,7 @@ function ProviderLabel({
         className="size-4 shrink-0"
         aria-hidden="true"
       />
-      <span>
-        {title ??
-          entry?.displayName ??
-          PROVIDERS.find((item) => item.id === provider)?.title ??
-          provider}
-      </span>
+      <span>{title ?? entry?.displayName ?? providerTitle(provider)}</span>
     </span>
   );
 }
@@ -382,6 +398,28 @@ function ProviderRequestFingerprint({
   omit: boolean | null;
   usesLocalPool: boolean;
 }) {
+  if (provider === "antigravity") {
+    const clientInfo =
+      omit === null
+        ? 'Зависит от настройки "Не передавать имя BB"'
+        : omit
+          ? "Не передаётся"
+          : 'name="bb", version="1.0.0"';
+    return (
+      <RequestDetails provider={title}>
+        <RequestFieldList
+          label="Подключение Antigravity"
+          rows={[["ACP clientInfo", clientInfo]]}
+        />
+        <p>
+          CLI подключается к пулу через Gemini API в режиме{" "}
+          <code>auth_method=gateway</code> с User-Agent{" "}
+          <code>antigravity/cli/&lt;версия&gt;</code>.
+        </p>
+        <ObservedRequestFields provider={provider} title={title} rows={null} />
+      </RequestDetails>
+    );
+  }
   const codexName = omit === null ? null : omit ? "codex_exec" : "bb";
   const claudeMode =
     omit === null ? "<режим SDK>" : omit ? "sdk-ts" : "sdk-cli";
@@ -476,7 +514,7 @@ function ObservedRequestFields({
 }: {
   provider: PoolProvider;
   title: string;
-  rows: readonly (readonly [string, string])[];
+  rows: readonly (readonly [string, string])[] | null;
 }) {
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const [snapshot, setSnapshot] = useState<RequestFingerprint | null>();
@@ -500,8 +538,8 @@ function ObservedRequestFields({
   }, [provider, revision, rpc]);
   const displayedRows =
     snapshot == null
-      ? rows
-      : rows.map(
+      ? (rows ?? [])
+      : (rows ?? Object.entries(snapshot.values)).map(
           ([name]) =>
             [
               name,
@@ -522,7 +560,9 @@ function ObservedRequestFields({
             : snapshot === undefined
               ? "Загрузка данных запроса."
               : snapshot === null
-                ? "Пока показаны шаблоны. Измеренного запроса через этот пул ещё нет."
+                ? rows === null
+                  ? "Измеренного запроса через этот пул ещё нет."
+                  : "Пока показаны шаблоны. Измеренного запроса через этот пул ещё нет."
                 : `Последний запрос через этот пул, ${new Date(snapshot.sentAt).toLocaleString("ru")}, HTTP ${snapshot.status}`}
         </p>
         <Button
@@ -533,10 +573,12 @@ function ObservedRequestFields({
           Обновить
         </Button>
       </div>
-      <RequestFieldList
-        label={`Значения параметров ${title}`}
-        rows={displayedRows}
-      />
+      {displayedRows.length > 0 && (
+        <RequestFieldList
+          label={`Значения параметров ${title}`}
+          rows={displayedRows}
+        />
+      )}
     </>
   );
 }
@@ -591,46 +633,6 @@ function RequestFieldList({
   );
 }
 
-function AntigravityRequestFingerprint({ omit }: { omit: boolean | null }) {
-  const clientInfo =
-    omit === null
-      ? "Зависит от настройки «Не передавать имя BB»"
-      : omit
-        ? "Не передаётся"
-        : 'name="bb", version="1.0.0"';
-  return (
-    <section className="@container/pool-section space-y-2">
-      <div>
-        <h2 className="text-sm font-semibold text-foreground">Antigravity</h2>
-        <p className="mt-0.5 text-xs leading-snug text-subtle-foreground/75">
-          При подключении через ACP. Маршрутизация через Account Pooler
-          недоступна.
-        </p>
-      </div>
-      <RequestDetails provider="Antigravity">
-        <RequestFieldList
-          label="Локальное подключение Antigravity"
-          rows={[["ACP clientInfo", clientInfo]]}
-        />
-        <p>Заголовки к Google при личном входе не измерены.</p>
-        <RequestFieldList
-          label="Корпоративный шлюз Antigravity"
-          rows={[
-            [
-              "User-Agent в корпоративном шлюзе",
-              "antigravity/<версия> (aidev_client; auth_method=gateway)",
-            ],
-            [
-              "X-Goog-Api-Client",
-              "<идентификаторы клиента и SDK>. Точный формат не опубликован.",
-            ],
-          ]}
-        />
-      </RequestDetails>
-    </section>
-  );
-}
-
 type QuotaSlot = {
   key: string;
   label: string;
@@ -651,6 +653,13 @@ type DisplayWindow = {
 };
 
 function displayWindows(account: AccountSummary): DisplayWindow[] {
+  if (account.provider === "antigravity") {
+    return Object.entries(account.familyWeekly).flatMap(([key, quota]) => {
+      if (!key.startsWith(ANTIGRAVITY_MODEL_PREFIX) || quota == null) return [];
+      const model = key.slice(ANTIGRAVITY_MODEL_PREFIX.length);
+      return [{ key, short: model, long: model, quota }];
+    });
+  }
   if (account.provider === "codex")
     return account.limitWindows.map((window) => ({
       key: window.slot,
@@ -679,7 +688,7 @@ function quotaSlots(account: AccountSummary): QuotaSlot[] {
     utilization: window.quota?.utilization ?? null,
     status: window.quota?.status ?? null,
   }));
-  if (account.provider === "codex")
+  if (account.provider !== "claude")
     return windows.length === 0
       ? [{ key: "primary", label: "LIMIT", utilization: null, status: null }]
       : windows;
@@ -719,11 +728,17 @@ function QuotaValue({
   return (
     <div
       className={cn(
-        "w-16 text-left tabular-nums transition-opacity @min-[32rem]/account-row:text-right",
+        "min-w-0 text-left tabular-nums transition-opacity @min-[32rem]/account-row:text-right",
+        slot.key.startsWith(ANTIGRAVITY_MODEL_PREFIX) ? "max-w-36" : "w-16",
         refreshing && "opacity-50",
       )}
     >
-      <div className="text-2xs uppercase tracking-wide text-subtle-foreground/75">
+      <div
+        className={cn(
+          "break-words text-2xs tracking-wide text-subtle-foreground/75",
+          !slot.key.startsWith(ANTIGRAVITY_MODEL_PREFIX) && "uppercase",
+        )}
+      >
         {slot.label}
       </div>
       <div
@@ -762,9 +777,13 @@ function AccountRow({
 }) {
   const status = statusPresentation(account);
   const slots = quotaSlots(account);
-  const resetWindows = account.limitWindows.filter(
-    (window) => window.windowMinutes === 300 || window.windowMinutes === 10_080,
-  );
+  const resetWindows =
+    account.provider === "antigravity"
+      ? []
+      : account.limitWindows.filter(
+          (window) =>
+            window.windowMinutes === 300 || window.windowMinutes === 10_080,
+        );
   const email = secondaryEmail(account);
   const {
     attributes,
@@ -842,7 +861,13 @@ function AccountRow({
               {refreshing ? <span>refreshing usage…</span> : null}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 @min-[32rem]/account-row:flex-nowrap @min-[32rem]/account-row:gap-1">
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-4 gap-y-1 @min-[32rem]/account-row:gap-1",
+              account.provider !== "antigravity" &&
+                "@min-[32rem]/account-row:flex-nowrap",
+            )}
+          >
             {slots.map((slot) => (
               <QuotaValue
                 key={slot.key}
@@ -973,13 +998,13 @@ function AddAccountMenu({
         >
           <Icon name="UserRound" className="mt-0.5" />
           <span>
-            <span className="block">
-              Sign in to {provider === "claude" ? "Claude" : "Codex"}
-            </span>
+            <span className="block">{signInTitle(provider)}</span>
             <span className="block text-xs text-muted-foreground">
               {provider === "claude"
                 ? "Opens claude.ai, paste the code back"
-                : "Opens ChatGPT with a device code"}
+                : provider === "codex"
+                  ? "Opens ChatGPT with a device code"
+                  : "Вход через Google по ссылке из браузера"}
             </span>
           </span>
         </DropdownMenuItem>
@@ -1032,7 +1057,7 @@ function QuotaDetail({
   const utilization = quota?.utilization ?? null;
   return (
     <div className="grid grid-cols-[7rem_1fr] items-center gap-3 text-sm">
-      <div className="text-muted-foreground">{label}</div>
+      <div className="break-words text-muted-foreground">{label}</div>
       <div className="min-w-0">
         <div className="mb-1 h-1.5 overflow-hidden rounded-full bg-muted">
           <div
@@ -1700,7 +1725,7 @@ export function AccountPoolSettings() {
   }, [codexStep, loginDone, refresh, rpc]);
   const accounts = status?.accounts ?? [];
   const loginTarget =
-    dialog?.kind === "claude-login" || dialog?.kind === "codex-login"
+    dialog?.kind === "browser-login" || dialog?.kind === "codex-login"
       ? dialog.target
       : null;
   const reloginId =
@@ -1802,28 +1827,26 @@ export function AccountPoolSettings() {
       clearPending(`config-${field}`);
     }
   }
-  async function startClaude(target: LoginTarget): Promise<void> {
-    setDialog({ kind: "claude-login", target });
-    setLoginDone(null);
-    await run("claude-login", async () => {
-      const started = await rpc.call("login.start", target);
-      setLoginStep(started);
-      setPastedCode("");
-    });
-  }
-  async function startCodex(target: LoginTarget): Promise<void> {
-    setDialog({ kind: "codex-login", target });
-    setLoginDone(null);
-    await run("codex-login", async () => {
-      setCodexStep(await rpc.call("codexLogin.start", target));
-    });
-  }
   async function startLogin(
     provider: PoolProvider,
     target: LoginTarget,
   ): Promise<void> {
-    if (provider === "claude") await startClaude(target);
-    else await startCodex(target);
+    setLoginDone(null);
+    if (provider === "codex") {
+      setDialog({ kind: "codex-login", target });
+      await run("codex-login", async () => {
+        setCodexStep(await rpc.call("codexLogin.start", target));
+      });
+      return;
+    }
+    setDialog({ kind: "browser-login", provider, target });
+    setLoginStep(null);
+    setPastedCode("");
+    await run("browser-login", async () => {
+      const method =
+        provider === "claude" ? "login.start" : "antigravityLogin.start";
+      setLoginStep(await rpc.call(method, target));
+    });
   }
   function chooseAdd(
     provider: PoolProvider,
@@ -1906,6 +1929,7 @@ export function AccountPoolSettings() {
     setLoginStep(null);
     setCodexStep(null);
     setLoginDone(null);
+    setPastedCode("");
     setFields(initialProxy());
     setError(null);
   }
@@ -1970,24 +1994,25 @@ export function AccountPoolSettings() {
               No accounts in the pool
             </h2>
             <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-muted-foreground">
-              Add a Claude or Codex account and threads on every machine will
-              route through it. Your machine&apos;s own login keeps working
-              until then.
+              Add an account to route matching threads through the pool.
             </p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <Button size="sm" onClick={() => chooseAdd("claude", "login")}>
-                Sign in to Claude
-              </Button>
-              <Button size="sm" onClick={() => chooseAdd("codex", "login")}>
-                Sign in to Codex
-              </Button>
+              {PROVIDERS.map(({ id }) => (
+                <Button
+                  key={id}
+                  size="sm"
+                  onClick={() => chooseAdd(id, "login")}
+                >
+                  {signInTitle(id)}
+                </Button>
+              ))}
             </div>
           </div>
         ) : null}
         {PROVIDERS.map((provider) => {
           const routing = switchValue(
             `routing-${provider.id}`,
-            status?.routing[provider.id] ?? true,
+            status?.routing[provider.id] ?? provider.id !== "antigravity",
           );
           const serverAccounts = accounts.filter(
             (account) => account.provider === provider.id,
@@ -2260,7 +2285,6 @@ export function AccountPoolSettings() {
           </CollapsibleContent>
         </Collapsible>
       </div>
-      <AntigravityRequestFingerprint omit={branding.omit} />
       <Dialog
         open={dialog !== null}
         onOpenChange={(open) => {
@@ -2370,11 +2394,7 @@ export function AccountPoolSettings() {
         ) : null}
         {dialog?.kind === "new-login" ? (
           <DialogFrame
-            title={
-              dialog.provider === "claude"
-                ? "Sign in to Claude"
-                : "Sign in to Codex"
-            }
+            title={signInTitle(dialog.provider)}
             footer={
               <>
                 <span className="flex-1" />
@@ -2496,15 +2516,16 @@ export function AccountPoolSettings() {
             </p>
           </DialogFrame>
         ) : null}
-        {dialog?.kind === "claude-login" ? (
+        {dialog?.kind === "browser-login" ? (
           <LoginDialog
-            provider="claude"
+            provider={dialog.provider}
             relogin={reloginAccount}
             loginStep={loginStep}
             codexStep={null}
             loginDone={loginDone}
             pending={
-              pending.has("claude-login") || pending.has("complete-claude")
+              pending.has("browser-login") ||
+              pending.has("complete-browser-login")
             }
             pastedCode={pastedCode}
             countdown={0}
@@ -2513,18 +2534,23 @@ export function AccountPoolSettings() {
             openUrl={navigate.openUrl}
             setPastedCode={setPastedCode}
             complete={() =>
-              void run("complete-claude", async () => {
+              void run("complete-browser-login", async () => {
                 if (loginStep === null) return;
-                const added = await rpc.call("login.complete", {
+                const method =
+                  dialog.provider === "claude"
+                    ? "login.complete"
+                    : "antigravityLogin.complete";
+                const added = await rpc.call(method, {
                   sessionId: loginStep.sessionId,
                   pasted: pastedCode,
                 });
                 setLoginDone(added.label);
                 setLoginStep(null);
+                setPastedCode("");
               })
             }
-            restart={() => void startClaude(dialog.target)}
-            addAnother={() => chooseAdd("claude", "login")}
+            restart={() => void startLogin(dialog.provider, dialog.target)}
+            addAnother={() => chooseAdd(dialog.provider, "login")}
           />
         ) : null}
         {dialog?.kind === "codex-login" ? (
@@ -2542,7 +2568,7 @@ export function AccountPoolSettings() {
             openUrl={navigate.openUrl}
             setPastedCode={() => {}}
             complete={() => {}}
-            restart={() => void startCodex(dialog.target)}
+            restart={() => void startLogin("codex", dialog.target)}
             addAnother={() => chooseAdd("codex", "login")}
           />
         ) : null}
@@ -2564,7 +2590,9 @@ function AccountDialog({
   const providerId =
     account.provider === "claude"
       ? account.accountUuid
-      : account.codexAccountId;
+      : account.provider === "codex"
+        ? account.codexAccountId
+        : null;
   return (
     <DialogFrame
       title={account.label}
@@ -2613,18 +2641,18 @@ function AccountDialog({
             />
           ))
         )}
-        {modelFamilySchema.options.flatMap((family) =>
-          account.familyWeekly[family] === null
-            ? []
-            : [
-                <QuotaDetail
-                  key={family}
-                  label={FAMILY_LABELS[family]}
-                  quota={account.familyWeekly[family]}
-                  threshold={threshold}
-                />,
-              ],
-        )}
+        {account.provider !== "antigravity" &&
+          Object.entries(FAMILY_LABELS).map(([family, label]) => {
+            const quota = account.familyWeekly[family];
+            return quota == null ? null : (
+              <QuotaDetail
+                key={family}
+                label={label}
+                quota={quota}
+                threshold={threshold}
+              />
+            );
+          })}
       </div>
       <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-2 border-t border-border pt-4 text-sm">
         {account.email === null ? null : (
@@ -2636,7 +2664,7 @@ function AccountDialog({
         <dt className="text-muted-foreground">Kind</dt>
         <dd>
           {account.kind === "oauth"
-            ? `OAuth · ${account.provider === "claude" ? "claude.ai" : "ChatGPT"}`
+            ? `OAuth · ${{ claude: "claude.ai", codex: "ChatGPT", antigravity: "Google" }[account.provider]}`
             : "API key"}
         </dd>
         <dt className="text-muted-foreground">Priority</dt>
@@ -2731,17 +2759,18 @@ function LoginDialog({
   restart: () => void;
   addAnother: () => void;
 }) {
-  const name = provider === "claude" ? "Claude" : "Codex";
+  const name = providerTitle(provider);
+  const antigravity = provider === "antigravity";
   const url =
-    provider === "claude"
-      ? loginStep?.authorizeUrl
-      : codexStep?.verificationUri;
+    provider === "codex" ? codexStep?.verificationUri : loginStep?.authorizeUrl;
   return (
     <DialogFrame
       title={
         relogin === null
-          ? `Sign in to ${name}`
-          : `Sign in again to ${relogin.label}`
+          ? signInTitle(provider)
+          : antigravity
+            ? `Повторный вход в ${relogin.label}`
+            : `Sign in again to ${relogin.label}`
       }
       className="sm:max-w-xl"
       footer={
@@ -2755,7 +2784,7 @@ function LoginDialog({
             ) : null}
             <Button onClick={close}>Done</Button>
           </>
-        ) : provider === "claude" ? (
+        ) : provider !== "codex" ? (
           <>
             <span className="flex-1" />
             <Button
@@ -2767,7 +2796,7 @@ function LoginDialog({
               }
               onClick={complete}
             >
-              Complete
+              {antigravity ? "Завершить вход" : "Complete"}
             </Button>
           </>
         ) : null
@@ -2779,8 +2808,9 @@ function LoginDialog({
           <div>
             <h3 className="text-base font-semibold">Connected {loginDone}</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              {name} threads on every machine now route through this account.
-              Usage refreshes in the background.
+              {antigravity
+                ? "Аккаунт добавлен. Данные о квотах обновятся автоматически."
+                : `${name} threads on every machine now route through this account. Usage refreshes in the background.`}
             </p>
           </div>
         ) : (
@@ -2808,17 +2838,27 @@ function LoginDialog({
               : `Sign in as ${relogin.email ?? relogin.label}. `}
             {provider === "claude"
               ? "Sign in at claude.ai, then paste the code from the final page."
-              : "Open the verification page, sign in to ChatGPT, and enter this code."}
+              : antigravity
+                ? "Войдите в Google и скопируйте полный URL из адресной строки. На localhost может появиться ошибка подключения."
+                : "Open the verification page, sign in to ChatGPT, and enter this code."}
           </p>
           {codexStep === null ? null : (
             <UserCodeBlock userCode={codexStep.userCode} />
           )}
           <AuthorizationUrlRow name={name} url={url} openUrl={openUrl} />
-          {provider === "claude" ? (
+          {provider !== "codex" ? (
             <>
               <Input
-                aria-label="Claude authorization code"
-                placeholder="Paste code#state here"
+                aria-label={
+                  antigravity
+                    ? "URL перенаправления Antigravity"
+                    : "Claude authorization code"
+                }
+                placeholder={
+                  antigravity ? "Вставьте полный URL" : "Paste code#state here"
+                }
+                type={antigravity ? "password" : "text"}
+                autoComplete={antigravity ? "off" : undefined}
                 value={pastedCode}
                 onChange={(event) => setPastedCode(event.target.value)}
               />
@@ -2955,9 +2995,11 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
               )}
             </div>
             {accounts.map((a) => {
-              const weekly = a.limitWindows.find(
-                (w) => w.windowMinutes === 10080,
-              )?.utilization;
+              const weekly =
+                a.provider === "antigravity"
+                  ? null
+                  : a.limitWindows.find((w) => w.windowMinutes === 10080)
+                      ?.utilization;
               return (
                 <div className="flex min-w-0 items-center" key={a.id}>
                   <Button

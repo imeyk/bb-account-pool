@@ -1388,7 +1388,7 @@ such as a CI runner (mint it with `claude setup-token`). See the
 
 ### Account Pooler (Fork)
 
-The builtin Account Pooler plugin pools Claude and Codex accounts behind the bb
+The builtin Account Pooler plugin pools Claude, Codex and Antigravity accounts behind the bb
 server. It is disabled on fresh installations (`bb plugin enable
 account-pool`), except that a nested server with `BB_ACCOUNT_POOL_PARENT_URL`
 enables it. Account tokens and per-machine hub tokens are 0600 files under
@@ -1420,10 +1420,33 @@ Before rolling back, remove per-account proxies with
 
 The plugin settings show **Режим ротации** under **Advanced**. `bb pool rotation weekly` (default) prefers the lowest known weekly usage among eligible accounts for a new automatic conversation. `bb pool rotation sequential` uses the current account and advances by priority on failover. Manual selections and existing conversation pins take precedence. `bb pool rotation` shows the saved mode.
 
+Antigravity uses an independent Google OAuth login in the pool and keeps the
+native `acp-antigravity` agent. The pool contributes `AGY_LLM_GATEWAY_URL`,
+`AGY_LLM_GATEWAY_API_KEY` and `AGY_LLM_GATEWAY_WIRE_PROTOCOL=genai` to that
+agent. The API key is a scoped pool token, not a Google API key. The gateway
+was verified with `agy` 1.5.23. It serves the selected account's model catalog
+and translates Gemini requests and streaming responses to CloudCode.
+Accounts requiring only AICode and accounts without an existing Antigravity
+project are not supported by this adapter.
+
+Antigravity observations are stored by exact model ID under
+`familyWeekly["antigravity:<modelId>"]`; the field name is retained for
+compatibility and does not imply a weekly window. In weekly rotation mode,
+Antigravity prefers the lowest known usage for the requested model. A model
+reported fully available is treated as unknown usage until corroborated,
+because it may describe model availability rather than actual remaining
+quota. Missing observations replace old values with unknown; observations
+older than ten minutes cannot exclude an account. No quota value is invented.
+`omitProviderClientBranding` continues to omit ACP clientInfo and optional BB
+branding; the adapter constructs its own outgoing headers and never forwards
+the gateway token or opaque client fingerprint headers to Google.
+This version requires the full fork's experimental HTTP prefix routing;
+installing only the plugin on an older host fails with an explicit error.
+
 Inspect and change the settings in the table with `bb pool config` and
 `bb pool config set <key> <value>`. Values stored through `bb.settings` by
 older builds are not migrated. Provider routing is persisted per provider and
-defaults on; `bb pool routing <claude|codex> --off` stops it. See the
+defaults on; `bb pool routing <claude|codex|antigravity> --off` stops it. See the
 `account-pool` skill for accounts, ordering, and routing.
 
 ### Concurrency limit

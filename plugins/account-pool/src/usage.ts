@@ -166,7 +166,7 @@ export function quotaFromUsage(
     if (displayName == null) continue;
     const family = modelFamily(displayName);
     familyWeekly[family] = stronger(
-      familyWeekly[family],
+      familyWeekly[family] ?? null,
       limitBucket(limit.percent, limit.resets_at, limit.status, now),
     );
   }

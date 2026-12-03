@@ -24,6 +24,7 @@ import type {
 } from "./store.js";
 import type { ClaudeOAuthAccount } from "./oauth-login.js";
 import type { CodexDeviceAccount } from "./codex-device-login.js";
+import type { AntigravityOAuthAccount } from "./antigravity-oauth-login.js";
 
 interface PoolHost {
   id: string;
@@ -46,6 +47,8 @@ interface OAuthLogin {
   email: string | null;
   accountUuid: string | null;
   codexAccountId: string | null;
+  googleAccountId?: string;
+  antigravityProjectId?: string;
   subscriptionType: string | null;
   rateLimitTier: string | null;
   secret: Extract<AccountSecret, { kind: "oauth" }>;
@@ -61,11 +64,13 @@ function identityMismatch(account: Account, login: OAuthLogin): string | null {
     return `This login is for a different ChatGPT workspace than ${account.label}. Sign in to that workspace, ${addInstead}`;
   }
   const sameAccount =
-    account.accountUuid !== null && login.accountUuid !== null
-      ? account.accountUuid === login.accountUuid
-      : account.email === null ||
-        login.email === null ||
-        account.email.toLowerCase() === login.email.toLowerCase();
+    account.provider === "antigravity" && account.googleAccountId !== undefined
+      ? account.googleAccountId === login.googleAccountId
+      : account.accountUuid !== null && login.accountUuid !== null
+        ? account.accountUuid === login.accountUuid
+        : account.email === null ||
+          login.email === null ||
+          account.email.toLowerCase() === login.email.toLowerCase();
   if (sameAccount) return null;
   const expected = account.email ?? account.label;
   return `This login is for ${login.email ?? "a different account"}, not ${expected}. Sign in as ${expected}, ${addInstead}`;
@@ -169,6 +174,32 @@ export class PoolOperations {
     return summary;
   }
 
+  async addAntigravityOAuth(
+    authenticated: AntigravityOAuthAccount,
+    target: LoginTarget,
+  ): Promise<Account> {
+    return this.saveLogin(
+      {
+        provider: "antigravity",
+        label: authenticated.email,
+        email: authenticated.email,
+        accountUuid: null,
+        codexAccountId: null,
+        googleAccountId: authenticated.googleAccountId,
+        antigravityProjectId: authenticated.projectId,
+        subscriptionType: authenticated.subscriptionType,
+        rateLimitTier: null,
+        secret: {
+          kind: "oauth",
+          accessToken: authenticated.accessToken,
+          refreshToken: authenticated.refreshToken,
+          expiresAt: authenticated.expiresAt,
+        },
+      },
+      target,
+    );
+  }
+
   private async saveLogin(
     login: OAuthLogin,
     target: LoginTarget,
@@ -183,6 +214,12 @@ export class PoolOperations {
         label: target.label ?? login.label,
         email: login.email,
         accountUuid: login.accountUuid,
+        ...(login.googleAccountId === undefined
+          ? {}
+          : { googleAccountId: login.googleAccountId }),
+        ...(login.antigravityProjectId === undefined
+          ? {}
+          : { antigravityProjectId: login.antigravityProjectId }),
         ...(login.codexAccountId === null
           ? {}
           : { codexAccountId: login.codexAccountId }),
@@ -226,7 +263,7 @@ export class PoolOperations {
     }
     if (account.provider !== provider) {
       throw new LoginTargetError(
-        `${account.label} is a ${account.provider === "claude" ? "Claude" : "Codex"} account.`,
+        `${account.label} is a ${account.provider} account.`,
       );
     }
     if (account.kind !== "oauth") {
@@ -369,9 +406,10 @@ export class PoolOperations {
     await this.hubTokens.prune(hosts.map((host) => host.id));
     const status = await this.hub.status();
     const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
-    const [claude, codex] = await Promise.all([
+    const [claude, codex, antigravity] = await Promise.all([
       this.routing.isProviderEnabled("claude"),
       this.routing.isProviderEnabled("codex"),
+      this.routing.isProviderEnabled("antigravity"),
     ]);
     return {
       ...status,
@@ -387,7 +425,7 @@ export class PoolOperations {
             : (hostNames.get(account.lastUsedHostId) ?? null),
       })),
       rotationMode: await this.rotationMode(),
-      routing: { claude, codex },
+      routing: { claude, codex, antigravity },
       parent: await this.parentStatus(),
     };
   }

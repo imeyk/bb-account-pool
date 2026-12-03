@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
@@ -117,7 +123,7 @@ function status(accounts: AccountSummary[] = [account()]): PoolStatus {
     ],
     accounts,
     rotationMode: "weekly",
-    routing: { claude: true, codex: true },
+    routing: { claude: true, codex: true, antigravity: true },
     parent: null,
   };
 }
@@ -252,48 +258,52 @@ it("sends a new thread draft with the explicitly selected account from the plus 
   );
 });
 
-it("hands an existing Codex draft to a Claude account and keeps the original chat binding", async () => {
-  const claude = account();
-  const slot = renderSlot(
-    app.composerCustomizations[0]!.experimental_popups![0]!,
-    {},
-    {
-      composer: {
-        scope: {
-          kind: "thread",
-          threadId: "source",
-          projectId: "project",
-          environmentId: null,
+it.each([
+  ["claude", "claude-code"],
+  ["antigravity", "acp-antigravity"],
+] as const)(
+  "hands a Codex draft to a %s account and keeps the original chat binding",
+  async (provider, providerId) => {
+    const selected = account({ provider });
+    const slot = renderSlot(
+      app.composerCustomizations[0]!.experimental_popups![0]!,
+      {},
+      {
+        composer: {
+          scope: {
+            kind: "thread",
+            threadId: "source",
+            projectId: "project",
+            environmentId: null,
+          },
+          selection: { providerId: "codex", model: "test-model" },
+          text: "continue",
         },
-        selection: { providerId: "codex", model: "test-model" },
-        text: "continue",
-      },
-      sdk: {
-        threads: {
-          get: async () => makeThreadResponse({ providerId: "codex" }),
+        sdk: {
+          threads: {
+            get: async () => makeThreadResponse({ providerId: "codex" }),
+          },
+        },
+        rpc: {
+          "status.get": () => status([selected]),
+          "thread.choice": () => null,
         },
       },
-      rpc: {
-        "status.get": () => status([claude]),
-        "thread.choice": () => null,
-      },
-    },
-  );
-  fireEvent.click(
-    await slot.findByRole("button", { name: new RegExp(claude.label) }),
-  );
-  fireEvent.click(
-    await slot.findByRole("button", { name: "Продолжить в новом чате" }),
-  );
-  await waitFor(() =>
-    expect(slot.inspection.composer.submits).toEqual([
-      { experimental_data: { accountId: claude.id } },
-    ]),
-  );
-  expect(slot.inspection.composer.selections).toEqual([
-    { providerId: "claude-code" },
-  ]);
-});
+    );
+    fireEvent.click(
+      await slot.findByRole("button", { name: new RegExp(selected.label) }),
+    );
+    fireEvent.click(
+      await slot.findByRole("button", { name: "Продолжить в новом чате" }),
+    );
+    await waitFor(() =>
+      expect(slot.inspection.composer.submits).toEqual([
+        { experimental_data: { accountId: selected.id } },
+      ]),
+    );
+    expect(slot.inspection.composer.selections).toEqual([{ providerId }]);
+  },
+);
 
 describe("Account Pool parent banner", () => {
   const PARENT_URL = "http://127.0.0.1:25231/api/v1/plugins/account-pool/http";
@@ -322,7 +332,7 @@ describe("Account Pool parent banner", () => {
     const slot = renderWithParent({
       baseUrl: PARENT_URL,
       mode: "isolate",
-      availability: { claude: true, codex: true },
+      availability: { claude: true, codex: true, antigravity: true },
     });
     expect(
       await slot.findByText("Parent Account Pooler available"),
@@ -333,18 +343,18 @@ describe("Account Pool parent banner", () => {
     expect(slot.queryByText(/api\/v1\/plugins/)).toBeNull();
   });
 
-  it("names both providers and says local accounts go unused while proxying", async () => {
+  it("names all available providers when proxying", async () => {
     const slot = renderWithParent({
       baseUrl: PARENT_URL,
       mode: "proxy",
-      availability: { claude: true, codex: true },
+      availability: { claude: true, codex: true, antigravity: true },
     });
     expect(
       await slot.findByText("Using the parent Account Pooler"),
     ).toBeTruthy();
     expect(
       slot.getByText(
-        /Claude and Codex requests are sent to the pool on 127\.0\.0\.1:25231\. Accounts on this server are not used/,
+        /Claude, Codex, and Antigravity requests are sent to the pool on 127\.0\.0\.1:25231\. Accounts on this server are not used/,
       ),
     ).toBeTruthy();
   });
@@ -353,11 +363,11 @@ describe("Account Pool parent banner", () => {
     const slot = renderWithParent({
       baseUrl: PARENT_URL,
       mode: "proxy",
-      availability: { claude: true, codex: false },
+      availability: { claude: true, codex: false, antigravity: true },
     });
     expect(
       await slot.findByText(
-        /Claude requests are sent to the pool on .*Codex has no accounts there, so those requests fall back/,
+        /Claude and Antigravity requests are sent to the pool on .*Codex has no accounts there, so those requests fall back/,
       ),
     ).toBeTruthy();
   });
@@ -366,7 +376,7 @@ describe("Account Pool parent banner", () => {
     const slot = renderWithParent({
       baseUrl: PARENT_URL,
       mode: "proxy",
-      availability: { claude: false, codex: false },
+      availability: { claude: false, codex: false, antigravity: false },
     });
     expect(
       await slot.findByText(/has no accounts available right now/),
@@ -501,7 +511,18 @@ describe("Account Pool settings", () => {
         sdk: {
           system: { config: async () => system, updateGeneralSettings: update },
         },
-        rpc: { "status.get": () => status([]), "config.get": () => config() },
+        rpc: {
+          "status.get": () => status([]),
+          "config.get": () => config(),
+          "request.latest": (provider: unknown) =>
+            provider === "antigravity"
+              ? {
+                  sentAt: 1_800_000_000_000,
+                  status: 200,
+                  values: { "X-Goog-Api-Client": "observed-client" },
+                }
+              : null,
+        },
       },
     );
     const name = "Не передавать имя BB";
@@ -531,11 +552,11 @@ describe("Account Pool settings", () => {
     expect(slot.getByText("metadata.user_id")).toBeTruthy();
     expect(slot.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
     expect(slot.getByText("Не передаётся")).toBeTruthy();
-    expect(
-      slot.getByText("Заголовки к Google при личном входе не измерены."),
-    ).toBeTruthy();
-    expect(slot.getByText(/antigravity\/.*auth_method=gateway/)).toBeTruthy();
-    expect(slot.getByText("X-Goog-Api-Client")).toBeTruthy();
+    expect(await slot.findByText("observed-client")).toBeTruthy();
+    expect(slot.rpcCalls).toContainEqual({
+      method: "request.latest",
+      input: "antigravity",
+    });
     expect(slot.queryByRole("switch", { name })).toBeNull();
     fireEvent.click(await slot.findByText("Advanced"));
     expect(
@@ -591,7 +612,7 @@ describe("Account Pool settings", () => {
     window.localStorage.setItem(STATUS_CACHE_KEY, '{"accounts":"nope"}');
     const live = deferred<PoolStatus>();
     const slot = render([], { "status.get": () => live.promise });
-    expect(slot.getAllByText("Loading…")).toHaveLength(2);
+    expect(slot.getAllByText("Loading…")).toHaveLength(3);
     live.resolve(status());
     expect(await slot.findByText("person@example.com")).toBeTruthy();
   });
@@ -971,6 +992,46 @@ describe("Account Pool settings", () => {
     expect(slot.queryByRole("button", { name: "Add another" })).toBeNull();
   });
 
+  it("uses the Google sign-in flow from the Antigravity account menu", async () => {
+    const added = account({ provider: "antigravity", label: "Google account" });
+    const sessionId = "22222222-2222-4222-8222-222222222222";
+    const redirect = "http://localhost:1234/callback?code=example&state=state";
+    const slot = render([account()], {
+      "antigravityLogin.start": () => ({
+        sessionId,
+        authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      }),
+      "antigravityLogin.complete": () => added,
+    });
+    const heading = await slot.findByRole("heading", { name: "Antigravity" });
+    const section = within(heading.closest("section")!);
+    fireEvent.pointerDown(section.getByRole("button", { name: "Add account" }));
+    fireEvent.click(
+      await slot.findByText("Войти в Antigravity", { selector: "span.block" }),
+    );
+    expect(slot.queryByText("Add API key…")).toBeNull();
+    fireEvent.click(await slot.findByRole("button", { name: "Continue" }));
+    const input = await slot.findByLabelText("URL перенаправления Antigravity");
+    expect(
+      slot.getByText(/На localhost может появиться ошибка подключения/),
+    ).toBeTruthy();
+    fireEvent.change(input, { target: { value: redirect } });
+    fireEvent.click(slot.getByRole("button", { name: "Завершить вход" }));
+    expect(
+      await slot.findByText(
+        "Аккаунт добавлен. Данные о квотах обновятся автоматически.",
+      ),
+    ).toBeTruthy();
+    expect(slot.rpcCalls).toContainEqual({
+      method: "antigravityLogin.start",
+      input: { kind: "add", label: null, priority: 100 },
+    });
+    expect(slot.rpcCalls).toContainEqual({
+      method: "antigravityLogin.complete",
+      input: { sessionId, pasted: redirect },
+    });
+  });
+
   it("shows a refused Claude re-login inside the sign-in dialog", async () => {
     const refusal =
       "This login is for spouse@example.com, not person@example.com.";
@@ -1083,6 +1144,43 @@ describe("Account Pool settings", () => {
     );
     expect(await slot.findByText("Fable 7 day")).toBeTruthy();
     expect(slot.getByText("Opus 7 day")).toBeTruthy();
+  });
+
+  it("shows separate Antigravity quotas for exact models", async () => {
+    const observation = {
+      utilization: 0.41,
+      resetAt: null,
+      status: null,
+      observedAt: 1,
+      source: "usage" as const,
+    };
+    const slot = render([
+      account({
+        provider: "antigravity",
+        limitWindows: [],
+        familyWeekly: {
+          ...account().familyWeekly,
+          "antigravity:gemini-3-pro-high": observation,
+          "antigravity:gemini-3-pro-low": { ...observation, utilization: 0.72 },
+          "antigravity:gemini-3-flash": null,
+        },
+      }),
+    ]);
+    const row = await slot.findByRole("button", {
+      name: "Open person@example.com",
+    });
+    expect(within(row).getByText("gemini-3-pro-high")).toBeTruthy();
+    fireEvent.click(row);
+    const dialog = within(await slot.findByRole("dialog"));
+    for (const [model, usage] of [
+      ["gemini-3-pro-high", "41%"],
+      ["gemini-3-pro-low", "72%"],
+    ]) {
+      expect(dialog.getByText(model!).parentElement?.textContent).toContain(
+        usage,
+      );
+    }
+    expect(dialog.queryByText(/7 day|5 hour|fable|gemini-3-flash/i)).toBeNull();
   });
 
   it("shows the email beside a display-name label in the row and detail dialog", async () => {

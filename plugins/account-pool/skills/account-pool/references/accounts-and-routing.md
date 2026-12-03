@@ -1,5 +1,5 @@
-The builtin Account Pooler plugin is disabled by default. Enable it, add Claude
-or Codex credentials, and inspect its proxy routes and account quota with:
+The builtin Account Pooler plugin is disabled by default. Enable it, add a
+Claude, Codex or Antigravity account, and inspect its proxy routes and quota:
 
 ```sh
 bb plugin enable account-pool
@@ -7,6 +7,8 @@ bb pool account add --provider claude --login [--label <text>] [--priority <n>]
 printf '%s\n' "$CLAUDE_AUTH_CODE" | bb pool account login-complete --session <id> --code-stdin
 bb pool account add --provider codex --login [--label <text>] [--priority <n>]
 bb pool account login-poll --session <id>
+bb pool account add --provider antigravity --login [--label <text>] [--priority <n>]
+printf '%s\n' "$ANTIGRAVITY_REDIRECT_URL" | bb pool account login-complete --provider antigravity --session <id> --code-stdin
 bb pool account login <id>
 printf '%s\n' "$ANTHROPIC_API_KEY" | bb pool account add --provider claude --api-key-stdin [--label <text>] [--priority <n>]
 bb pool account add --provider claude --api-key <key> [--label <text>] [--priority <n>]
@@ -15,13 +17,13 @@ bb pool account remove <id>
 bb pool account enable <id>
 bb pool account disable <id>
 bb pool account priority <id> <n>
-bb pool account reorder <claude|codex> <id>...
+bb pool account reorder <claude|codex|antigravity> <id>...
 bb pool account refresh <id>
 bb pool account proxy-check <id> [--proxy-stdin]
 bb pool account proxy-exit <id>
 bb pool rotation [weekly|sequential]
 bb pool status [--json]
-bb pool routing <claude|codex> [--off]
+bb pool routing <claude|codex|antigravity> [--off]
 bb pool config
 bb pool config set <anthropicUpstreamBaseUrl|codexUpstreamBaseUrl|switchThreshold|parentMode> <value>
 bb pool parent [proxy|isolate]
@@ -48,12 +50,19 @@ for authorization. The Claude code stays out of process arguments, and either
 browser may be on a different machine from the bb server. The plugin settings
 page offers the same flows as **Sign in to Claude** and **Sign in to Codex**.
 
+Antigravity opens an independent Google PKCE login. In settings, choose
+**Войти в Antigravity**. After Google redirects, copy the full URL from the
+address bar, even if localhost displays a connection error. Paste it into the
+sign-in dialog or pipe it through `--code-stdin` with `--provider antigravity`.
+The URL must contain the matching OAuth state. Keep it out of command
+arguments, shell history and chat.
+
 Each account holds its own login. Anthropic and OpenAI refresh tokens are single
 use and rotate, so two programs holding one login sign each other out at the
 next refresh; the pool therefore never copies this machine's Claude Code or
 Codex login, and signing in to the same account the machine uses gives the pool
 a separate login. `bb pool account login <id>` (settings: **Sign in again**,
-RPC `login.start` or `codexLogin.start` with `{ kind: "relogin", accountId }`)
+RPC `login.start`, `codexLogin.start` or `antigravityLogin.start` with `{ kind: "relogin", accountId }`)
 renews an existing account in place: finish it with `login-complete` or
 `login-poll` as above. The account keeps its id, label, priority, enabled
 state, pinned conversations, and quota observations; its error clears, and a
@@ -83,6 +92,8 @@ Code's default, including newly released ones.
 Codex receives `CODEX_OPENAI_BASE_URL` and the secret
 `CODEX_POOL_AUTH_TOKEN`; bb applies them as in-memory app-server config.
 Codex image generation and editing use the same authenticated pool route.
+The native `acp-antigravity` agent uses `AGY_LLM_GATEWAY_URL` and the secret
+`AGY_LLM_GATEWAY_API_KEY` with `AGY_LLM_GATEWAY_WIRE_PROTOCOL=genai`.
 Tokens are never printed. `status` prunes tokens for unenrolled machines and
 shows token timestamps plus recently routed threads whose machines need a
 local Claude login before the pool can be disabled safely. Rotation keeps the
@@ -120,6 +131,23 @@ UUID is aligned with the selected OAuth account. Use `bb pool config` to
 inspect the full routing configuration and
 `bb pool config set <key> <value>` to update one value. The upstream URL keys
 are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
+
+Antigravity quotas are shown by exact model ID in Account Pooler settings and
+the CLI table. JSON carries them under `familyWeekly` as
+`antigravity:<modelId>` with the observed reset time.
+This name does not imply a weekly limit. In weekly rotation mode, Antigravity
+prefers the lowest known usage for the requested model. A fully available
+model is shown as unknown until its quota is corroborated; it can describe
+availability instead of remaining usage. Missing observations become unknown,
+and observations older than ten minutes cannot exclude an account.
+The adapter supports the CloudCode protocol and
+existing Antigravity projects. AICode-only accounts and project onboarding
+are not supported. The native gateway was verified with `agy` 1.5.23.
+The general `omitProviderClientBranding` setting remains effective for ACP
+clientInfo and optional BB branding. The adapter never forwards the gateway
+token or opaque client fingerprint headers to Google.
+The full fork's HTTP prefix-routing support is required; updating the plugin
+alone on an older host is refused explicitly.
 
 Use `bb pool rotation weekly` (default) to prefer the lowest observed weekly usage within the eligible accounts of the requested provider. Known current weekly windows come first. Ties or missing data use the sequential order. Manual choices and conversation pins take precedence. Open **Advanced** → **Режим ротации** in Account Pooler settings or run `bb pool rotation` to inspect the mode.
 
@@ -185,7 +213,7 @@ billing activity.
 
 Drag an account’s handle in Account Pooler settings (or focus the handle and use
 Space, arrow keys, and Space again), or
-`bb pool account reorder <claude|codex> <id>...`, to set the complete order for
+`bb pool account reorder <claude|codex|antigravity> <id>...`, to set the complete order for
 one provider. Include disabled accounts too. Reordering changes the next failover
 sequence without moving the current account. `bb pool account priority <id> <n>`
 sets an individual priority; the same operations are available through the
@@ -202,7 +230,7 @@ bb pool account proxy <id> --off
 printf '%s\n' "$ACCOUNT_PROXY_URL" | bb pool account add --provider claude --login --proxy-stdin
 ```
 
-The sign-in command also accepts `--provider codex`. For an Anthropic API key,
+The sign-in command also accepts `--provider codex` and `--provider antigravity`. For an Anthropic API key,
 add the account with `--api-key-stdin` and set its proxy in a second command.
 The CLI accepts one stdin secret per command. Keep proxy URLs and their
 credentials out of command arguments and chat. In settings, either sign-in

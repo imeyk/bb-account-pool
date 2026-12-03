@@ -1,9 +1,11 @@
 import { experimental_sliceUtf16Head as sliceUtf16Head } from "@get-bb/plugin-sdk";
+import { createHash } from "node:crypto";
 import {
   retryAvailabilitySchema,
   type RetryAvailability,
 } from "./retry-contract.js";
 import { HUB_TOKEN_HEADER } from "./parent-pool.js";
+import { readBoundedRequestBody } from "./request-body.js";
 import {
   proxySchemeSchema,
   type Account,
@@ -17,6 +19,7 @@ import {
   type RotationMode,
 } from "./contracts.js";
 import { createClaudeAdapter } from "./claude-adapter.js";
+import { createAntigravityAdapter } from "./antigravity-adapter.js";
 import {
   createCodexAdapter,
   DEFAULT_CODEX_REFRESH_URL,
@@ -35,6 +38,7 @@ import {
   isQuotaExhausted,
   isUsageRestricted,
   retryAfterMilliseconds,
+  familyQuotaForRequest,
 } from "./quota.js";
 import {
   AccountProxyUnreadableError,
@@ -256,13 +260,34 @@ export class AccountPoolHub {
         503,
         "Account Pooler is not accepting requests.",
       );
+    let bounded: Uint8Array | undefined;
+    if (provider === "antigravity") {
+      try {
+        bounded = await readBoundedRequestBody(request, 8 * 1024 * 1024);
+      } catch (error) {
+        if (error instanceof RangeError)
+          return adapter.errorResponse(
+            413,
+            "Antigravity request body exceeds 8 MiB.",
+          );
+        throw error;
+      }
+    }
     const parent = this.options.getParentRoute();
     if (parent !== null) {
-      return this.forwardToParent(request, adapter, routePath, parent);
+      return this.forwardToParent(
+        request,
+        adapter,
+        routePath,
+        parent,
+        hostId,
+        threadId,
+        bounded,
+      );
     }
     return this.forward(
       request,
-      new Uint8Array(await request.arrayBuffer()),
+      bounded ?? new Uint8Array(await request.arrayBuffer()),
       adapter,
       hostId,
       threadId,
@@ -299,6 +324,9 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     routePath: string,
     parent: ParentPool,
+    hostId: string,
+    threadId: string | null,
+    bufferedBody?: Uint8Array,
   ): Promise<Response> {
     const { controller, release } = this.trackRequest(request);
     try {
@@ -306,11 +334,21 @@ export class AccountPoolHub {
       const body =
         request.method === "GET" || request.method === "HEAD"
           ? undefined
-          : await request.arrayBuffer();
+          : bufferedBody === undefined
+            ? await request.arrayBuffer()
+            : new Uint8Array(bufferedBody).buffer;
+      const headers = parentRequestHeaders(request.headers, parent.token);
+      if (adapter.provider === "antigravity" && threadId !== null) {
+        const scope = createHash("sha256")
+          .update(JSON.stringify([hostId, threadId]))
+          .digest("hex");
+        headers.set(HUB_TOKEN_HEADER, `${parent.token}.${scope}`);
+      }
       const response = await this.options
         .fetch(`${parent.baseUrl}${routePath}${search}`, {
           method: request.method,
-          headers: parentRequestHeaders(request.headers, parent.token),
+          headers,
+          redirect: "error",
           ...(body === undefined ? {} : { body }),
           signal: controller.signal,
         })
@@ -554,7 +592,12 @@ export class AccountPoolHub {
     );
     const preferWeekly =
       !choice && (await this.options.rotationMode()) === "weekly";
-    const parsed = adapter.parseRequest(body, request.headers);
+    const parsingHeaders = new Headers(request.headers);
+    parsingHeaders.delete("x-bb-antigravity-session");
+    if (adapter.provider === "antigravity" && threadId !== null) {
+      parsingHeaders.set("x-bb-antigravity-session", threadId);
+    }
+    const parsed = adapter.parseRequest(body, parsingHeaders);
     const family = parsed.family;
     const affinityKey =
       parsed.affinityId === null
@@ -1148,12 +1191,21 @@ export class AccountPoolHub {
         candidates.find((candidate) => candidate.account.id === account.id),
       )
       .find((candidate) => candidate !== undefined);
-    const weekly = (candidate: (typeof candidates)[number]) =>
-      candidate.quota.limitWindows.find(
-        (window) =>
-          window.windowMinutes === 10080 &&
-          (window.resetAt === null || window.resetAt > now),
-      )?.utilization ?? Infinity;
+    const weekly = (candidate: (typeof candidates)[number]) => {
+      if (provider === "antigravity") {
+        const quota = familyQuotaForRequest(candidate.quota, family, now);
+        return quota && (quota.resetAt === null || quota.resetAt > now)
+          ? (quota.utilization ?? Infinity)
+          : Infinity;
+      }
+      return (
+        candidate.quota.limitWindows.find(
+          (window) =>
+            window.windowMinutes === 10080 &&
+            (window.resetAt === null || window.resetAt > now),
+        )?.utilization ?? Infinity
+      );
+    };
     const preferred =
       boundAccountId === null &&
       previousAccountId === null &&
@@ -1458,6 +1510,7 @@ export class AccountPoolHub {
       const response = await accountFetch(url, {
         method: request.method,
         headers,
+        redirect: "error",
         ...(request.method === "GET" || request.method === "HEAD"
           ? {}
           : { body: upstreamBody }),
@@ -1545,6 +1598,7 @@ export class AccountPoolHub {
           `${parent.baseUrl}/retry-availability?provider=${provider}&family=${family}`,
           {
             headers: { [HUB_TOKEN_HEADER]: parent.token },
+            redirect: "error",
             signal: AbortSignal.timeout(2_000),
           },
         );
@@ -1766,6 +1820,9 @@ export function createHub(options: {
   refreshUrl?: string;
   codexRefreshUrl?: string;
   codexUsageUrl?: string;
+  antigravityRefreshUrl?: string;
+  antigravityUsageUrl?: string;
+  antigravityUpstreamBaseUrl?: string;
   usageUrl?: string;
   profileUrl?: string;
   drainTimeoutMs?: number;
@@ -1778,6 +1835,14 @@ export function createHub(options: {
   onOAuthRefresh?: HubOptions["onOAuthRefresh"];
 }): AccountPoolHub {
   const adapters: ReadonlyMap<PoolProvider, ProviderAdapter> = new Map([
+    [
+      "antigravity",
+      createAntigravityAdapter({
+        refreshUrl: options.antigravityRefreshUrl,
+        usageUrl: options.antigravityUsageUrl,
+        upstreamBaseUrl: options.antigravityUpstreamBaseUrl,
+      }),
+    ],
     [
       "claude",
       createClaudeAdapter({

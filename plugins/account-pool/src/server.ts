@@ -4,7 +4,9 @@ import {
   type RetryAvailability,
 } from "./retry-contract.js";
 import { modelFamily } from "./quota.js";
-import { modelFamilySchema } from "./contracts.js";
+import { modelFamilySchema, providerSchema } from "./contracts.js";
+import { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
+import { registerAntigravityGateway } from "./antigravity-gateway.js";
 import { registerUsageSource } from "./usage-source.js";
 import {
   createUpstreamTransport,
@@ -74,6 +76,11 @@ export interface AccountPoolPluginOptions {
   oauthTokenUrl?: string;
   oauthProfileUrl?: string;
   codexAuthBaseUrl?: string;
+  antigravityAuthorizeUrl?: string;
+  antigravityTokenUrl?: string;
+  antigravityProfileUrl?: string;
+  antigravityUpstreamBaseUrl?: string;
+  antigravityUsageUrl?: string;
 }
 
 const DISPOSE_INSPECTION_TIMEOUT_MS = 2_000;
@@ -89,6 +96,11 @@ const PROVIDER_ROUTING_ENV: Record<PoolProvider, readonly string[]> = {
     "BB_CLAUDE_MODELS_URL",
   ],
   codex: ["CODEX_OPENAI_BASE_URL", "CODEX_POOL_AUTH_TOKEN"],
+  antigravity: [
+    "AGY_LLM_GATEWAY_URL",
+    "AGY_LLM_GATEWAY_API_KEY",
+    "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+  ],
 };
 
 interface PoolEnvEntry {
@@ -105,6 +117,11 @@ export function createAccountPoolPlugin(
   options: AccountPoolPluginOptions = {},
 ) {
   return async function accountPoolPlugin(bb: BbPluginApi): Promise<void> {
+    if (bb.http.experimental_supportsPathPrefix !== true) {
+      throw new Error(
+        "This Account Pooler requires the full BB fork with experimental HTTP path-prefix support. Update the full runtime, not only the plugin.",
+      );
+    }
     const storedConfig = z
       .record(z.string(), z.unknown())
       .parse((await bb.storage.kv.get("config")) ?? {});
@@ -243,6 +260,9 @@ export function createAccountPoolPlugin(
       refreshUrl: options.refreshUrl,
       codexRefreshUrl: options.codexRefreshUrl,
       codexUsageUrl: options.codexUsageUrl,
+      antigravityRefreshUrl: options.antigravityTokenUrl,
+      antigravityUsageUrl: options.antigravityUsageUrl,
+      antigravityUpstreamBaseUrl: options.antigravityUpstreamBaseUrl,
       usageUrl: options.usageUrl,
       profileUrl: options.oauthProfileUrl,
       drainTimeoutMs: options.drainTimeoutMs,
@@ -337,12 +357,23 @@ export function createAccountPoolPlugin(
       saveLogin: (authenticated, target) =>
         operations.addCodexOAuth(authenticated, target),
     });
+    const antigravityLogin = new AntigravityOAuthLogin({
+      fetchForTarget: (target) => fetchForTarget("antigravity", target),
+      forgetProxy,
+      now,
+      authorizeUrl: options.antigravityAuthorizeUrl,
+      tokenUrl: options.antigravityTokenUrl,
+      profileUrl: options.antigravityProfileUrl,
+      upstreamBaseUrl: options.antigravityUpstreamBaseUrl,
+      saveLogin: (authenticated, target) =>
+        operations.addAntigravityOAuth(authenticated, target),
+    });
     if ((await accounts.list()).every((account) => !account.enabled)) {
       bb.status.needsConfiguration(
-        "Add and enable a Claude or Codex account with `bb pool account add`.",
+        "Add and enable a Claude, Codex or Antigravity account with `bb pool account add`.",
       );
     }
-    const routedProviderSchema = z.enum(["claude", "codex"]);
+    const routedProviderSchema = providerSchema;
     const failedRequestSchema = z.object({
       requestId: z.string(),
       execution: z.object({ model: z.string() }),
@@ -366,7 +397,11 @@ export function createAccountPoolPlugin(
         return { kind: "unavailable", reason: "source-unavailable" };
       return hub.retryAvailability(
         provider.data,
-        modelFamily(request.data.execution.model),
+        provider.data === "antigravity"
+          ? modelFamilySchema.parse(
+              `antigravity:${request.data.execution.model.replace(/^models\//u, "")}`,
+            )
+          : modelFamily(request.data.execution.model),
       );
     };
     bb.rpc.register(
@@ -387,9 +422,17 @@ export function createAccountPoolPlugin(
         codexLogin,
         config,
         (provider) => latestRequests.get(provider)?.snapshot ?? null,
+        antigravityLogin,
       ),
     );
-    registerPoolCli(bb, operations, login, codexLogin, config);
+    registerPoolCli(
+      bb,
+      operations,
+      login,
+      codexLogin,
+      config,
+      antigravityLogin,
+    );
     bb.experimental_hooks.on("message.dispatch", async (context) => {
       const submission = context.experimental_submission;
       if (submission?.pluginId !== bb.pluginId) return { action: "proceed" };
@@ -400,8 +443,10 @@ export function createAccountPoolPlugin(
       const provider =
         context.thread.providerId === "claude-code"
           ? "claude"
-          : context.thread.providerId;
-      if (!choice.success || (provider !== "codex" && provider !== "claude")) {
+          : context.thread.providerId === "acp-antigravity"
+            ? "antigravity"
+            : context.thread.providerId;
+      if (!choice.success || !providerSchema.safeParse(provider).success) {
         return {
           action: "reject",
           message: "Выберите доступный аккаунт провайдера.",
@@ -411,7 +456,7 @@ export function createAccountPoolPlugin(
         await operations.setThreadChoice(
           context.thread.id,
           choice.data.accountId,
-          provider,
+          providerSchema.parse(provider),
         );
         return { action: "proceed" };
       } catch (error) {
@@ -564,9 +609,34 @@ export function createAccountPoolPlugin(
     bb.providers.experimental_contributeEnvHealth("codex", () =>
       proxiedHealth("codex"),
     );
+    bb.providers.experimental_contributeEnv(
+      "acp-antigravity",
+      contributeFor("antigravity", async (token, threadId) => [
+        {
+          name: "AGY_LLM_GATEWAY_URL",
+          value: { serverPath: `${HUB_BASE_PATH}/antigravity` },
+          reason:
+            "Antigravity model requests are routed through Account Pooler",
+        },
+        {
+          name: "AGY_LLM_GATEWAY_API_KEY",
+          value: threadId ? `${token}.${threadId}` : token,
+          reason: "Account Pooler hub token for this machine",
+        },
+        {
+          name: "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+          value: "genai",
+          reason: "Account Pooler exposes a Gemini-compatible gateway",
+        },
+      ]),
+    );
+    bb.providers.experimental_contributeEnvHealth("acp-antigravity", () =>
+      proxiedHealth("antigravity"),
+    );
     bb.onDispose(async () => {
       login.dispose();
       codexLogin.dispose();
+      antigravityLogin.dispose();
       let timer: ReturnType<typeof setTimeout> | null = null;
       try {
         const inspection = inspectDisableState(bb, operations);
@@ -593,6 +663,15 @@ export function createAccountPoolPlugin(
         if (timer !== null) clearTimeout(timer);
       }
     });
+    registerAntigravityGateway(bb, hub);
+    for (const route of ["/antigravity/generate", "/antigravity/models"]) {
+      bb.http.route(
+        "POST",
+        route,
+        (context) => hub.handle(context.req.raw, "antigravity", route),
+        { auth: "none" },
+      );
+    }
     for (const route of ["/v1/messages", "/v1/messages/count_tokens"]) {
       bb.http.route(
         "POST",
@@ -633,11 +712,21 @@ export function createAccountPoolPlugin(
         if ((await hub.authenticate(context.req.raw)) === null) {
           return new Response(null, { status: 401 });
         }
+        const supported =
+          new URL(context.req.raw.url).searchParams
+            .get("providers")
+            ?.split(",") ?? [];
+        const legacy = {
+          claude: await canServe("claude"),
+          codex: await canServe("codex"),
+        };
         return Response.json(
-          poolAvailabilitySchema.parse({
-            claude: await canServe("claude"),
-            codex: await canServe("codex"),
-          }),
+          supported.includes("antigravity")
+            ? poolAvailabilitySchema.parse({
+                ...legacy,
+                antigravity: await canServe("antigravity"),
+              })
+            : legacy,
         );
       },
       { auth: "none" },

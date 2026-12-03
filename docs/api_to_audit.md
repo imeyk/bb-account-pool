@@ -844,6 +844,30 @@ Before stabilizing, audit it together with the RPC handler signal: whether
 every host-called handler should take one typed context with the signal, and
 whether a deadline belongs next to it.
 
+## `bb.http.route` option `experimental_pathPrefix`
+
+`bb.http.experimental_supportsPathPrefix` is present and `true` only on hosts
+that implement this option. Plugins requiring prefix routing must check it
+before registration so older hosts cannot silently treat the prefix as an
+exact route.
+
+By default HTTP routes match the complete literal path, including `:` and `*`.
+With `experimental_pathPrefix: true`, the registered path must end in `/` and
+exclude named and glob patterns, query strings, fragments, backslashes, and
+traversal segments. For the request method, an exact match takes precedence
+over a prefix match and the longest matching prefix wins among prefixes.
+
+The core plugin HTTP dispatcher uses this lookup before auth and again before
+invocation after the auth check. The selected handler receives the original
+request URL. The SDK fake host shares the matcher.
+
+Docs in the Plugin Guide HTTP, WebSocket, RPC & realtime card and
+`backend-events.md`.
+
+Before stabilizing, confirm prefix validation and precedence across overlapping
+routes with different auth modes, and confirm the request URL contract for
+plugin proxy routes.
+
 ## `bb.http.experimental_websocket`
 
 Registers an exact-path WebSocket upgrade in the plugin's

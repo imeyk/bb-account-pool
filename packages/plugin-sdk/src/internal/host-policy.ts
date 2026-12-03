@@ -3059,13 +3059,36 @@ export function runPluginStorageMigrations(
   })();
 }
 
+type HttpRouteMatch = {
+  method: string;
+  path: string;
+  experimental_pathPrefix?: true;
+};
+
+function isLiteralHttpPathPrefix(path: string): boolean {
+  if (!path.endsWith("/") || path.startsWith("//")) return false;
+  const invalidPath = /[\s\p{Cc}:*?#[\]{}\\]|[!+@]\(|(?:^|\/)\.{1,2}(?=\/|$)/u;
+  try {
+    const decoded = decodeURIComponent(path);
+    const urlPath = new URL(path, "http://plugin.test").pathname;
+    return (
+      !invalidPath.test(path) &&
+      !invalidPath.test(decoded) &&
+      !/%2f/i.test(path) &&
+      decodeURI(urlPath) === path
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeHttpRouteRegistration(
   method: string,
   path: string,
   handler: unknown,
-  opts: { auth?: PluginHttpAuthMode } | undefined,
+  opts: unknown,
   existingRoutes: readonly { method: string; path: string }[],
-): { method: string; path: string; auth: PluginHttpAuthMode } {
+): HttpRouteMatch & { auth: PluginHttpAuthMode } {
   const normalizedMethod = String(method).toUpperCase();
   if (!PLUGIN_HTTP_METHODS.has(normalizedMethod)) {
     throw new Error(
@@ -3082,10 +3105,33 @@ export function normalizeHttpRouteRegistration(
       `http route handler for ${normalizedMethod} ${path} must be a function`,
     );
   }
-  const auth = opts?.auth ?? "local";
+  if (
+    opts !== undefined &&
+    (typeof opts !== "object" || opts === null || Array.isArray(opts))
+  ) {
+    throw new Error(
+      `http route options for ${normalizedMethod} ${path} must be an object`,
+    );
+  }
+  const auth =
+    opts && "auth" in opts && opts.auth !== undefined ? opts.auth : "local";
   if (auth !== "local" && auth !== "token" && auth !== "none") {
     throw new Error(
       `invalid auth mode "${String(auth)}" for ${normalizedMethod} ${path} — use "local", "token", or "none"`,
+    );
+  }
+  const pathPrefix =
+    opts && "experimental_pathPrefix" in opts
+      ? opts.experimental_pathPrefix
+      : undefined;
+  if (pathPrefix !== undefined && pathPrefix !== true) {
+    throw new Error(
+      `experimental_pathPrefix for ${normalizedMethod} ${path} must be true when provided`,
+    );
+  }
+  if (pathPrefix && !isLiteralHttpPathPrefix(path)) {
+    throw new Error(
+      `http route prefix must be a literal URL path ending with "/", got ${JSON.stringify(path)}`,
     );
   }
   if (
@@ -3097,7 +3143,36 @@ export function normalizeHttpRouteRegistration(
       `http route ${normalizedMethod} ${path} is already registered`,
     );
   }
-  return { method: normalizedMethod, path, auth };
+  return {
+    method: normalizedMethod,
+    path,
+    auth,
+    ...(pathPrefix ? { experimental_pathPrefix: pathPrefix } : {}),
+  };
+}
+
+export function matchHttpRoute<Route extends HttpRouteMatch>(
+  routes: readonly Route[],
+  method: string,
+  path: string,
+): Route | undefined {
+  const normalizedMethod = method.toUpperCase();
+  let longestPrefix: Route | undefined;
+  for (const route of routes) {
+    if (route.method !== normalizedMethod) continue;
+    if (!route.experimental_pathPrefix) {
+      if (route.path === path) return route;
+      continue;
+    }
+    if (
+      path.startsWith(route.path) &&
+      (longestPrefix === undefined ||
+        route.path.length > longestPrefix.path.length)
+    ) {
+      longestPrefix = route;
+    }
+  }
+  return longestPrefix;
 }
 
 export function normalizeWebSocketRouteRegistration(

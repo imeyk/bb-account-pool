@@ -190,6 +190,7 @@ type PluginThreadEventHandlers = {
 export interface PluginHttpRouteRecord {
   method: string;
   path: string;
+  experimental_pathPrefix?: true;
   auth: PluginHttpAuthMode;
   handler: PluginHttpHandler;
 }
@@ -861,6 +862,7 @@ export function createPluginApi(options: {
   };
 
   const http: PluginHttp = {
+    experimental_supportsPathPrefix: true,
     route(method, path, handler, opts) {
       assertLive();
       const route = normalizeHttpRouteRegistration(

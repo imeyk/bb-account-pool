@@ -1299,6 +1299,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Publish RPC methods other plugins can discover; run producers while reads are watched",
         ],
         reference: [
+          "bb.http.route matches the full path literally by default, including : and *. Check bb.http.experimental_supportsPathPrefix before using experimental_pathPrefix: true for a literal prefix ending in /. Prefixes exclude named and glob patterns, query strings, fragments, backslashes, and traversal segments. Exact routes win, then the longest matching prefix for the request method. The selected route's auth applies and its handler receives the actual request URL.",
           "All live hooks take { contract, method, ... } and infer their types: plain reads add input, keyed reads add keys and optional select, and mutations add optional optimistic",
           "Data retains successful values and shared predictions during refresh errors. Plain reads start undefined; keyed reads expose loaded rows, initially an empty record, through select",
           "isLoading means an enabled read is fetching never-loaded data, including missing requested keys. isFetching includes background attempts; keyed views share their method's activity",

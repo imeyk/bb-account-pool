@@ -1,0 +1,509 @@
+import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createAntigravityAdapter,
+  antigravityQuotaFromUsage,
+} from "./antigravity-adapter.js";
+import {
+  accountPoolConfigSchema,
+  accountSchema,
+  type AccountQuota,
+} from "./contracts.js";
+import {
+  OAuthRefreshError,
+  TransientOAuthRefreshError,
+} from "./provider-adapter.js";
+import { AccountStore, QuotaStore, QUOTA_MIGRATIONS } from "./store.js";
+import { ANTIGRAVITY_USER_AGENT } from "./antigravity-protocol.js";
+import { ANTIGRAVITY_QUOTA_TTL_MS, isQuotaExhausted } from "./quota.js";
+
+const account = accountSchema.parse({
+  id: "11111111-1111-4111-8111-111111111111",
+  provider: "antigravity",
+  kind: "oauth",
+  label: "test",
+  email: "test@example.com",
+  googleAccountId: "google-subject",
+  antigravityProjectId: "actual-project",
+  subscriptionType: null,
+  rateLimitTier: null,
+  enabled: true,
+  priority: 1,
+  createdAt: 1000,
+});
+const secret = {
+  kind: "oauth" as const,
+  accessToken: "synthetic-access",
+  refreshToken: "synthetic-refresh",
+  expiresAt: 1000,
+};
+const settings = accountPoolConfigSchema.parse({});
+const adapter = createAntigravityAdapter();
+const encode = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value));
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()?.();
+});
+
+async function stores() {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), "antigravity-adapter-"));
+  const host = createFakePluginHost({ pluginId: "account-pool", dataDir: dir });
+  const database = host.bb.storage.database();
+  host.bb.storage.migrate(database, QUOTA_MIGRATIONS);
+  const accounts = new AccountStore(
+    host.bb.storage.kv,
+    path.join(dir, "secrets"),
+  );
+  await accounts.initialize();
+  const saved = await accounts.add({ ...account }, secret);
+  cleanups.push(async () => {
+    database.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  return {
+    accounts,
+    quotas: new QuotaStore(database),
+    account: saved,
+    secret,
+    now: () => 10_000,
+    forceRefresh: true,
+  };
+}
+
+describe("Antigravity native subscription boundary", () => {
+  it("does not enforce missing model observations from an older catalog indefinitely", async () => {
+    const context = await stores();
+    const initial = antigravityQuotaFromUsage(
+      { models: { first: { quotaInfo: { remainingFraction: 0 } } } },
+      context.quotas.get(context.account.id),
+      10000,
+    )!;
+    expect(isQuotaExhausted(initial, "antigravity:first", 10001)).toBe(true);
+    expect(
+      isQuotaExhausted(
+        initial,
+        "antigravity:first",
+        10000 + ANTIGRAVITY_QUOTA_TTL_MS,
+      ),
+    ).toBe(false);
+    const next = antigravityQuotaFromUsage(
+      {
+        models: {
+          first: {},
+          second: { quotaInfo: { remainingFraction: 0.5 } },
+          unverifiedFull: { quotaInfo: { remainingFraction: 1 } },
+        },
+      },
+      initial,
+      20000,
+    )!;
+    expect(next.familyWeekly["antigravity:first"]).toBeNull();
+    expect(next.familyWeekly["antigravity:unverifiedFull"]).toBeUndefined();
+    expect(isQuotaExhausted(next, "antigravity:first", 20000)).toBe(false);
+    context.quotas.put(initial);
+    const result = await adapter.refreshUsage({
+      ...context,
+      freshSecret: async () => secret,
+      fetch: async () =>
+        Response.json({
+          models: { first: { quotaInfo: { remainingFraction: 1 } } },
+        }),
+    });
+    expect(result.kind).toBe("failed");
+    expect(
+      context.quotas.get(context.account.id).familyWeekly["antigravity:first"],
+    ).toBeNull();
+  });
+  it("preserves parts, tools and signatures while binding the selected account project", () => {
+    const request = {
+      contents: [
+        {
+          role: "model",
+          parts: [
+            {
+              thought: true,
+              text: "thinking",
+              thoughtSignature: "opaque/signature==",
+            },
+            {
+              functionCall: { name: "tool", args: { a: 1 } },
+              thoughtSignature: "tool-signature",
+            },
+          ],
+        },
+      ],
+      tools: [{ functionDeclarations: [{ name: "tool" }] }],
+      generationConfig: { thinkingConfig: { includeThoughts: true } },
+    };
+    const parsed = adapter.parseRequest(
+      encode({
+        model: "gemini-variant-high",
+        request,
+        project: "foreign-project",
+      }),
+      new Headers({ "x-bb-antigravity-session": "thread-123" }),
+    );
+    expect(parsed.family).toBe("antigravity:gemini-variant-high");
+    expect(parsed.affinityId).toBe("thread-123");
+    const body = JSON.parse(
+      new TextDecoder().decode(parsed.forAccount(account)),
+    );
+    expect(body).toMatchObject({
+      model: "gemini-variant-high",
+      request,
+      project: "actual-project",
+      userAgent: "antigravity",
+      requestType: "agent",
+    });
+    expect(body.requestId).toMatch(/^agent\//u);
+    expect(() =>
+      parsed.forAccount({ ...account, antigravityProjectId: undefined }),
+    ).toThrow("project");
+    expect(() => parsed.forAccount({ ...account, provider: "codex" })).toThrow(
+      "OAuth",
+    );
+  });
+
+  it("accepts only an empty catalog or a valid generation envelope", () => {
+    const parsed = adapter.parseRequest(encode({}), new Headers());
+    expect(parsed.family).toBe("other");
+    expect(
+      JSON.parse(new TextDecoder().decode(parsed.forAccount(account))),
+    ).toEqual({ project: "actual-project" });
+    for (const payload of [
+      [],
+      null,
+      { model: "x" },
+      { model: "x", request: [] },
+      { model: "x?path", request: {} },
+      { project: "foreign" },
+    ]) {
+      expect(() =>
+        adapter.parseRequest(encode(payload), new Headers()),
+      ).toThrow();
+    }
+  });
+
+  it.each([
+    ["/antigravity/generate", "/v1internal:streamGenerateContent?alt=sse"],
+    ["/antigravity/generate?stream=false", "/v1internal:generateContent"],
+    [
+      "/antigravity/generate?stream=true",
+      "/v1internal:streamGenerateContent?alt=sse",
+    ],
+    ["/antigravity/models", "/v1internal:fetchAvailableModels"],
+    [
+      "/api/v1/plugins/account-pool/http/antigravity/models",
+      "/v1internal:fetchAvailableModels",
+    ],
+  ])("maps fixed route %s", (route, upstream) => {
+    expect(
+      adapter.upstreamUrl(new Request(`https://pool.invalid${route}`), settings)
+        .href,
+    ).toBe(`https://daily-cloudcode-pa.googleapis.com${upstream}`);
+  });
+
+  it.each([
+    "/antigravity/anything",
+    "/antigravity/generate?url=https://evil.invalid",
+    "/antigravity/models?stream=false",
+    "/antigravity/generate?stream=foo",
+    "/antigravity/generate?stream=false&stream=true",
+  ])("rejects route %s", (route) => {
+    expect(() =>
+      adapter.upstreamUrl(
+        new Request(`https://pool.invalid${route}`),
+        settings,
+      ),
+    ).toThrow();
+  });
+
+  it("never forwards pool, provider or native fingerprint headers", () => {
+    const headers = adapter.requestHeaders(
+      new Headers({
+        authorization: "Bearer pool-token",
+        "x-api-key": "key",
+        "chatgpt-account-id": "foreign",
+        "x-goog-user-project": "foreign",
+        "x-goog-ext-123-bin": "opaque",
+        "x-bb-antigravity-session": "thread",
+        "user-agent": "fingerprint",
+        accept: "text/event-stream",
+      }),
+      account,
+      secret,
+    );
+    expect(Object.fromEntries(headers)).toEqual({
+      authorization: "Bearer synthetic-access",
+      "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": ANTIGRAVITY_USER_AGENT,
+    });
+    expect(() =>
+      adapter.requestHeaders(new Headers(), account, {
+        kind: "api-key",
+        apiKey: "synthetic",
+      }),
+    ).toThrow("OAuth");
+  });
+});
+
+describe("Antigravity OAuth and quotas", () => {
+  it("scopes native session identity by account and trusted conversation", () => {
+    const body = encode({
+      model: "gemini-high",
+      request: { sessionId: "untrusted" },
+    });
+    const headers = new Headers({ "x-bb-antigravity-session": "thread-1" });
+    const read = (owner = account, inbound = headers) =>
+      JSON.parse(
+        new TextDecoder().decode(
+          adapter.parseRequest(body, inbound).forAccount(owner),
+        ),
+      ).request.sessionId;
+    expect(read()).toMatch(/^\d+$/u);
+    expect(read()).toBe(read());
+    expect(
+      read({ ...account, id: "22222222-2222-4222-8222-222222222222" }),
+    ).not.toBe(read());
+    expect(
+      read(account, new Headers({ "x-bb-antigravity-session": "thread-2" })),
+    ).not.toBe(read());
+  });
+
+  it("bounds hanging refresh and usage fetches even when fetch ignores abort", async () => {
+    const context = await stores();
+    const realTimeout = globalThis.setTimeout;
+    const timer = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((callback: () => void) =>
+        realTimeout(callback, 10)) as typeof setTimeout);
+    try {
+      const hanging: typeof fetch = async () => new Promise<Response>(() => {});
+      const refresh = adapter.refreshSecret({ ...context, fetch: hanging });
+      const rejected = expect(refresh).rejects.toBeInstanceOf(
+        TransientOAuthRefreshError,
+      );
+      await rejected;
+      const usage = adapter.refreshUsage({
+        ...context,
+        freshSecret: async () => secret,
+        fetch: hanging,
+      });
+      expect(await usage).toEqual({ kind: "failed", retryAt: null });
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
+  it("rejects oversized and hanging token response bodies", async () => {
+    const context = await stores();
+    await expect(
+      adapter.refreshSecret({
+        ...context,
+        fetch: async () => new Response("x".repeat(1_048_577)),
+      }),
+    ).rejects.toBeInstanceOf(TransientOAuthRefreshError);
+    const realTimeout = globalThis.setTimeout;
+    const timer = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((callback: () => void) =>
+        realTimeout(callback, 10)) as typeof setTimeout);
+    try {
+      const cancelled = vi.fn();
+      const pending = adapter.refreshSecret({
+        ...context,
+        fetch: async () =>
+          new Response(new ReadableStream({ cancel: cancelled })),
+      });
+      const rejected = expect(pending).rejects.toBeInstanceOf(
+        TransientOAuthRefreshError,
+      );
+      await rejected;
+      expect(cancelled).toHaveBeenCalled();
+    } finally {
+      timer.mockRestore();
+    }
+  });
+  it("refreshes using form encoding and persists the rotated token", async () => {
+    const context = await stores();
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(init?.headers).toMatchObject({
+        "content-type": "application/x-www-form-urlencoded",
+      });
+      expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe(
+        secret.refreshToken,
+      );
+      return Response.json({
+        access_token: "new-access",
+        refresh_token: "new-refresh",
+        expires_in: 3600,
+      });
+    });
+    const result = await adapter.refreshSecret({ ...context, fetch: fetcher });
+    expect(result).toEqual({
+      refreshed: true,
+      secret: {
+        ...secret,
+        accessToken: "new-access",
+        refreshToken: "new-refresh",
+        expiresAt: 3_610_000,
+      },
+    });
+    expect(await context.accounts.readSecret(context.account.id)).toEqual(
+      result.secret,
+    );
+  });
+
+  it.each([400, 401, 429, 500])(
+    "classifies refresh failure %s without exposing bodies",
+    async (status) => {
+      const context = await stores();
+      const pending = adapter.refreshSecret({
+        ...context,
+        fetch: async () =>
+          new Response("secret upstream body", {
+            status,
+            headers: { "retry-after": "2" },
+          }),
+      });
+      await expect(pending).rejects.toBeInstanceOf(
+        status < 429 ? OAuthRefreshError : TransientOAuthRefreshError,
+      );
+      await expect(pending).rejects.not.toThrow("secret upstream body");
+      expect(await context.accounts.readSecret(context.account.id)).toEqual(
+        secret,
+      );
+    },
+  );
+
+  it("rejects malformed refresh success and transport errors as transient", async () => {
+    const context = await stores();
+    await expect(
+      adapter.refreshSecret({
+        ...context,
+        fetch: async () => Response.json({ access_token: "leak" }),
+      }),
+    ).rejects.toBeInstanceOf(TransientOAuthRefreshError);
+    await expect(
+      adapter.refreshSecret({
+        ...context,
+        fetch: async () => {
+          throw new Error("private-proxy-url");
+        },
+      }),
+    ).rejects.toThrow("network error");
+    await expect(
+      adapter.refreshSecret({
+        ...context,
+        secret: { kind: "api-key", apiKey: "synthetic" },
+        fetch,
+      }),
+    ).rejects.toThrow("OAuth");
+  });
+
+  it("keeps exact per-model observations and only observed reset times", async () => {
+    const context = await stores();
+    const previous: AccountQuota = context.quotas.get(context.account.id);
+    const payload = {
+      models: {
+        "gemini-high": {
+          quotaInfo: {
+            remainingFraction: 0.25,
+            resetTime: "2026-12-04T00:00:00Z",
+          },
+        },
+        "gemini-low": { quotaInfo: { remainingFraction: 1 } },
+        "no-observation": {},
+      },
+    };
+    const quota = antigravityQuotaFromUsage(payload, previous, 1000);
+    expect(quota?.familyWeekly["antigravity:gemini-high"]).toMatchObject({
+      utilization: 0.75,
+      resetAt: Date.parse("2026-12-04T00:00:00Z"),
+      observedAt: 1000,
+    });
+    expect(quota?.familyWeekly["antigravity:gemini-low"]).toBeUndefined();
+    expect(quota?.limitWindows).toEqual([]);
+    expect(
+      antigravityQuotaFromUsage(
+        { models: { invalid: { quotaInfo: { remainingFraction: 2 } } } },
+        previous,
+        1000,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityQuotaFromUsage({ quotaSummary: {} }, previous, 1000),
+    ).toBeNull();
+    const result = await adapter.refreshUsage({
+      ...context,
+      freshSecret: async () => secret,
+      fetch: async (_url, init) => {
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body))).toEqual({
+          project: "actual-project",
+        });
+        return Response.json(payload);
+      },
+    });
+    expect(result).toEqual({ kind: "done" });
+    expect(
+      context.quotas.get(context.account.id).familyWeekly[
+        "antigravity:gemini-high"
+      ]?.utilization,
+    ).toBe(0.75);
+  });
+
+  it("recognizes proto3 exhausted buckets but refuses uncorroborated all-full availability", async () => {
+    const context = await stores();
+    const previous = context.quotas.get(context.account.id);
+    const observed = antigravityQuotaFromUsage(
+      {
+        models: {
+          exhausted: { quotaInfo: { resetTime: "2026-12-04T00:00:00Z" } },
+          absent: { quotaInfo: {} },
+        },
+      },
+      previous,
+      1000,
+    );
+    expect(observed?.familyWeekly["antigravity:exhausted"]?.utilization).toBe(
+      1,
+    );
+    expect(observed?.familyWeekly["antigravity:absent"]).toBeUndefined();
+    expect(
+      antigravityQuotaFromUsage(
+        {
+          models: {
+            available: {
+              quotaInfo: {
+                remainingFraction: 1,
+                resetTime: "2026-12-04T00:00:00Z",
+              },
+            },
+          },
+        },
+        previous,
+        1000,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityQuotaFromUsage(
+        { models: { absent: { quotaInfo: {} } } },
+        previous,
+        1000,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityQuotaFromUsage(
+        { models: { invalid: { quotaInfo: { resetTime: "not-a-date" } } } },
+        previous,
+        1000,
+      ),
+    ).toBeNull();
+  });
+});
