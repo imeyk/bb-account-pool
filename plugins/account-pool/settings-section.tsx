@@ -3193,7 +3193,7 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="min-w-0 flex-1 justify-start gap-2"
+                    className="h-auto min-h-7 min-w-0 flex-1 flex-wrap justify-start gap-2 py-1.5"
                     disabled={locked || !a.enabled || !routed}
                     aria-pressed={choice === a.id}
                     onClick={() => void run(() => choose(a))}
@@ -3213,6 +3213,37 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
                     )}
                     {choice === a.id && (
                       <Icon name="Check" className="text-primary" />
+                    )}
+                    {a.provider === "antigravity" && (
+                      <span
+                        className="grid w-full min-w-0 grid-cols-2 gap-x-4 gap-y-1 pl-6 text-left text-xs font-normal text-muted-foreground"
+                        aria-label="Расход Antigravity"
+                      >
+                        {displayWindows(a).length === 0 ? (
+                          <span className="col-span-2">
+                            Лимиты пока неизвестны
+                          </span>
+                        ) : (
+                          displayWindows(a).map((window) => (
+                            <span
+                              key={window.key}
+                              className="flex min-w-0 justify-between gap-1"
+                              title={
+                                window.quota?.resetAt != null
+                                  ? `Сброс: ${new Date(window.quota.resetAt).toLocaleString()}`
+                                  : "Сброс не указан"
+                              }
+                            >
+                              <span className="truncate">{window.short}</span>
+                              <span className="shrink-0 tabular-nums">
+                                {window.quota?.utilization == null
+                                  ? "Нет данных"
+                                  : `${Math.round(window.quota.utilization * 100)}% исп.`}
+                              </span>
+                            </span>
+                          ))
+                        )}
+                      </span>
                     )}
                   </Button>
                   {!a.enabled && (

@@ -224,6 +224,90 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
   );
 });
 
+it.each(["thread", "new-thread"] as const)(
+  "shows Antigravity usage in the %s account selector",
+  async (kind) => {
+    const observed = {
+      utilization: 0,
+      resetAt: null,
+      status: null,
+      observedAt: Date.now(),
+      source: "usage" as const,
+    };
+    const google = account({
+      provider: "antigravity",
+      limitWindows: [],
+      familyWeekly: {
+        ...account().familyWeekly,
+        "antigravity:quota:gemini-5h": { ...observed, utilization: 0.18 },
+        "antigravity:quota:gemini-weekly": { ...observed, utilization: 0.05 },
+        "antigravity:quota:3p-5h": observed,
+        "antigravity:quota:3p-weekly": { ...observed, utilization: 1 },
+      },
+    });
+    const choose = vi.fn(async () => google.id);
+    const slot = renderSlot(
+      app.composerCustomizations[0]!.experimental_popups![0]!,
+      {},
+      {
+        composer: {
+          scope:
+            kind === "thread"
+              ? { kind, threadId: "one", projectId: "project", environmentId: null }
+              : { kind, projectId: null },
+          selection: { providerId: "acp-antigravity" },
+        },
+        sdk: {
+          threads: {
+            get: async () =>
+              makeThreadResponse({ providerId: "acp-antigravity" }),
+          },
+        },
+        rpc: {
+          "status.get": () => status([google]),
+          "thread.choice": () => null,
+          "thread.choose": choose,
+        },
+      },
+    );
+    const usage = await slot.findByLabelText("Расход Antigravity");
+    expect(usage.textContent).toContain("Gemini · 5 ч18% исп.");
+    expect(usage.textContent).toContain("Gemini · 7 д5% исп.");
+    expect(usage.textContent).toContain("Claude/GPT · 5 ч0% исп.");
+    expect(usage.textContent).toContain("Claude/GPT · 7 д100% исп.");
+    fireEvent.click(usage.closest("button")!);
+    if (kind === "thread")
+      await waitFor(() =>
+        expect(choose).toHaveBeenCalledWith({
+          threadId: "one",
+          accountId: google.id,
+        }),
+      );
+    else
+      await waitFor(() =>
+        expect(slot.inspection.composer.submissionData).toEqual({
+          accountId: google.id,
+        }),
+      );
+  },
+);
+
+it("keeps missing Antigravity usage distinct from zero usage", async () => {
+  const slot = renderSlot(
+    app.composerCustomizations[0]!.experimental_popups![0]!,
+    {},
+    {
+      composer: { selection: { providerId: "acp-antigravity" } },
+      rpc: {
+        "status.get": () =>
+          status([account({ provider: "antigravity", limitWindows: [] })]),
+      },
+    },
+  );
+  expect(await slot.findByText("Лимиты пока неизвестны")).toBeTruthy();
+  expect(slot.queryByText("0% исп.")).toBeNull();
+});
+
 it("shows the chosen draft account before models without submitting the draft", async () => {
   const codex = account({ provider: "codex" });
   const registration = app.composerCustomizations[0]!;
