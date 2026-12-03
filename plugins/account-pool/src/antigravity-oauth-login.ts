@@ -24,12 +24,17 @@ const profileSchema = z.object({
   sub: z.string().min(1),
 });
 const tierSchema = z.object({ id: z.string().min(1) }).nullish();
+const projectValueSchema = z
+  .union([z.string(), z.object({ id: z.string() })])
+  .nullish()
+  .catch(null);
 const projectSchema = z.object({
-  cloudaicompanionProject: z
-    .union([z.string(), z.object({ id: z.string() })])
-    .optional(),
-  paidTier: tierSchema,
-  currentTier: tierSchema,
+  cloudaicompanionProject: projectValueSchema,
+  cloudaicompanion_project: projectValueSchema,
+  projectId: projectValueSchema,
+  project: projectValueSchema,
+  paidTier: tierSchema.catch(null),
+  currentTier: tierSchema.catch(null),
 });
 
 export interface AntigravityOAuthAccount {
@@ -54,6 +59,7 @@ export interface AntigravityOAuthLoginOptions {
   tokenUrl?: string;
   profileUrl?: string;
   upstreamBaseUrl?: string;
+  onProjectDiscoveryFailure?: (response: unknown) => Promise<void>;
 }
 
 interface Session {
@@ -190,39 +196,60 @@ export class AntigravityOAuthLogin {
         throw new Error(
           "Antigravity profile lookup returned an invalid response. Start again.",
         );
-      const project = projectSchema.safeParse(
-        await antigravityJson(
-          session.fetch,
-          antigravityUrl(
-            this.options.upstreamBaseUrl ?? ANTIGRAVITY_BASE_URL,
-            "/v1internal:loadCodeAssist",
-          ),
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              metadata: { ideType: "ANTIGRAVITY" },
-              mode: "FULL_ELIGIBILITY_CHECK",
-            }),
-          },
-          "project discovery",
+      const discoveryResponse = await antigravityJson(
+        session.fetch,
+        antigravityUrl(
+          this.options.upstreamBaseUrl ?? ANTIGRAVITY_BASE_URL,
+          "/v1internal:loadCodeAssist",
         ),
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            metadata: { ideType: "ANTIGRAVITY" },
+            mode: "FULL_ELIGIBILITY_CHECK",
+          }),
+        },
+        "project discovery",
       );
-      const rawProject = project.success
-        ? project.data.cloudaicompanionProject
-        : undefined;
-      const projectId = antigravityProjectSchema.safeParse(
-        typeof rawProject === "string" ? rawProject : rawProject?.id,
-      );
-      if (!project.success || !projectId.success)
+      const project = projectSchema.safeParse(discoveryResponse);
+      let projectId: string | null = null;
+      if (project.success) {
+        for (const raw of [
+          project.data.cloudaicompanionProject,
+          project.data.cloudaicompanion_project,
+          project.data.projectId,
+          project.data.project,
+        ]) {
+          const value = typeof raw === "string" ? raw : raw?.id;
+          const normalized = value?.trim().replace(/^projects\//iu, "");
+          const parsed = antigravityProjectSchema.safeParse(normalized);
+          if (
+            parsed.success &&
+            ![
+              "outside-of-project",
+              "default-cli-project",
+              "agy-sobi-project",
+            ].includes(parsed.data)
+          ) {
+            projectId = parsed.data;
+            break;
+          }
+        }
+      }
+      if (!project.success || projectId === null) {
+        await this.options
+          .onProjectDiscoveryFailure?.(discoveryResponse)
+          .catch(() => undefined);
         throw new Error(
-          "No existing Antigravity project was discovered. CloudCode routing requires an existing project; AICode-only accounts are not supported.",
+          "Google did not return a usable existing Antigravity project. This does not identify the account as AICode-only. Automatic project setup is not supported. Start again after project setup in the official Antigravity app.",
         );
+      }
       return await this.options.saveLogin(
         {
           email: profile.data.email,
           googleAccountId: profile.data.sub,
-          projectId: projectId.data,
+          projectId,
           subscriptionType:
             project.data.paidTier?.id ?? project.data.currentTier?.id ?? null,
           accessToken: tokens.data.access_token,

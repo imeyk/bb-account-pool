@@ -13,6 +13,8 @@ import {
   transportErrorCode,
 } from "./upstream-transport.js";
 import path from "node:path";
+import { mkdir, writeFile, rename } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerPoolCli } from "./cli.js";
@@ -365,6 +367,23 @@ export function createAccountPoolPlugin(
       tokenUrl: options.antigravityTokenUrl,
       profileUrl: options.antigravityProfileUrl,
       upstreamBaseUrl: options.antigravityUpstreamBaseUrl,
+      onProjectDiscoveryFailure: async (response) => {
+        const directory = path.join(
+          bb.storage.experimental_directory(),
+          "diagnostics",
+        );
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const temporary = path.join(directory, `${randomUUID()}.tmp`);
+        await writeFile(
+          temporary,
+          JSON.stringify({ observedAt: now(), response }),
+          { mode: 0o600, flag: "wx" },
+        );
+        await rename(
+          temporary,
+          path.join(directory, "antigravity-project-discovery.json"),
+        );
+      },
       saveLogin: (authenticated, target) =>
         operations.addAntigravityOAuth(authenticated, target),
     });

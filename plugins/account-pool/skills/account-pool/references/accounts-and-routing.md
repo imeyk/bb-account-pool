@@ -152,6 +152,14 @@ and observations older than ten minutes cannot exclude an account.
 The adapter supports the CloudCode protocol and
 existing Antigravity projects. AICode-only accounts and project onboarding
 are not supported. The native gateway was verified with `agy` 1.5.23.
+Failure to discover a project does not establish that the account is AICode-only.
+Discovery accepts the upstream project field variants and the `projects/` prefix.
+On discovery failure, the raw discovery JSON is saved privately as
+`plugins/account-pool/files/diagnostics/antigravity-project-discovery.json`
+under the BB data directory. This file contains only the discovery response,
+not the OAuth exchange or request headers. Do not paste it or login tokens
+into chat. Inspect it locally to distinguish missing projects from a changed
+response schema before considering project onboarding.
 The general `omitProviderClientBranding` setting remains effective for ACP
 clientInfo and optional BB branding. The adapter never forwards the gateway
 token or opaque client fingerprint headers to Google.

@@ -50,11 +50,13 @@ function setup(
   const fetchForTarget = vi.fn(async (_target: LoginTarget) => fetcher);
   const saveLogin = vi.fn(async () => account);
   const forgetProxy = vi.fn();
+  const onProjectDiscoveryFailure = vi.fn(async (_response: unknown) => {});
   const login = new AntigravityOAuthLogin({
     now: () => time,
     fetchForTarget,
     saveLogin,
     forgetProxy,
+    onProjectDiscoveryFailure,
   });
   sessions.push(login);
   return {
@@ -63,6 +65,7 @@ function setup(
     saveLogin,
     fetchForTarget,
     forgetProxy,
+    onProjectDiscoveryFailure,
     advance: (delta: number) => {
       time += delta;
     },
@@ -173,9 +176,58 @@ describe("Independent Google PKCE login", () => {
         sessionId: start.sessionId,
         pasted: callback(start.authorizeUrl),
       }),
-    ).rejects.toThrow("No existing Antigravity project");
+    ).rejects.toThrow(
+      "Google did not return a usable existing Antigravity project",
+    );
     expect(test.fetcher).toHaveBeenCalledTimes(3);
     expect(test.saveLogin).not.toHaveBeenCalled();
+    expect(test.onProjectDiscoveryFailure).toHaveBeenCalledWith({
+      allowedTiers: [{ id: "free", isDefault: true }],
+    });
+  });
+
+  it.each([
+    { cloudaicompanionProject: "projects/actual-project" },
+    { cloudaicompanion_project: { id: "actual-project" } },
+    { projectId: "actual-project", paidTier: {} },
+    { project: { id: "projects/actual-project" }, currentTier: {} },
+    { cloudaicompanionProject: null, projectId: "actual-project" },
+  ])(
+    "recognizes existing project formats without onboarding: %j",
+    async (response) => {
+      const test = setup(response);
+      const start = await test.login.start(target);
+      await test.login.complete({
+        sessionId: start.sessionId,
+        pasted: callback(start.authorizeUrl),
+      });
+      expect(test.saveLogin).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: "actual-project" }),
+        target,
+      );
+      expect(test.fetcher).toHaveBeenCalledTimes(3);
+      expect(test.onProjectDiscoveryFailure).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "outside-of-project",
+    "default-cli-project",
+    "agy-sobi-project",
+    "projects/../other",
+    "bad\r\nproject",
+  ])("does not save a placeholder or invalid project: %s", async (id) => {
+    const response = { cloudaicompanionProject: id };
+    const test = setup(response);
+    const start = await test.login.start(target);
+    await expect(
+      test.login.complete({
+        sessionId: start.sessionId,
+        pasted: callback(start.authorizeUrl),
+      }),
+    ).rejects.toThrow("Google did not return");
+    expect(test.saveLogin).not.toHaveBeenCalled();
+    expect(test.onProjectDiscoveryFailure).toHaveBeenCalledWith(response);
   });
 
   it("hides transport details and upstream error bodies", async () => {
