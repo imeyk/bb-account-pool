@@ -13,3 +13,9 @@
 Резервные копии для 0.51.0 хранятся в ~/.local/state/bb-account-pool/0.51.0: stock и stock.sha256 для пакета, before-restore для приватного состояния аккаунтов и базы. Эти файлы не публикуются.
 
 Проверка переноса выявила повторный захват transport probe внутри цикла обновления квоты: после истечения сетевой паузы запрос с высокой квотой получал 502 от собственной проверки. Захват выполняется один раз на запрос. Новый тест воспроизвел ошибку до исправления и прошел после. При переносе правил backoff проверяется их сочетание с refreshUsage, а не только отдельный сетевой сбой.
+
+Полная версия до обновления -0.1.5, исходник account-pool-branding, feature/optional-provider-branding, SHA2a6a5a0c69aea7b5766ebd16f36b2b2ae7ce8f5c. При первой попытке выбрана старая ветка0.1.0, поэтому отсутствовали fingerprint UI и скрытие имени BB. Старая реально установленная0.1.5 сохранена в ~/.local/state/bb-account-pool/0.50.1/last-installed-fork-v0.1.5.
+
+Полная0.1.5 включает core/provider изменения: omitProviderClientBranding, передачу флага в native/ACP/model-list/maintenance и открытые Codex sessions. Самостоятельный плагин может обрабатывать запросы через свой пул и прокси, но не заменяет весь core delta. Raw значение bb.db/app_settings_values для omitProviderClientBranding сохранилось: true.
+
+Полная резервная копия runtime и online BB database до core restore: ~/.local/state/bb-account-pool/0.51.0/before-core-restore. База приватная, права600. Полные проверки pool выполняются с maxWorkers=2 отдельно от полной BB сборки. Первая параллельная попытка уперлась в worker-start timeout и массовые лимиты5s. Проверка запуска полного BB на временных данных прошла.

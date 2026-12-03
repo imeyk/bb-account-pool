@@ -108,3 +108,5 @@ provider-recordings/raw/
 
 /local-maintenance/__pycache__/
 /pool-051-*.log
+
+/pool-015-*.log
