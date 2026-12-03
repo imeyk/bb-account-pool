@@ -195,7 +195,12 @@ async function startPool(
     sdk: {
       hosts: { list: async () => [{ id: "host-one", name: "One" }] },
       threads: { events: { list: async () => [] } },
-      system: { providerStates: async () => ({ providers: [] }) },
+      system: {
+        providerStates: async () => ({ providers: [] }),
+        config: async () => ({
+          generalSettings: { omitProviderClientBranding: false },
+        }),
+      },
       plugins: {
         list: async () => ({
           plugins: [{ id: "account-pool", enabled: true }],
@@ -460,6 +465,7 @@ describe("Account Pooler logins", () => {
       proxy,
     });
     expect(requests.splice(0)).toEqual(routes);
+    expect(pool.host.harness.sdk.callsTo("system.config")).toHaveLength(1);
     expect(await pool.store.readProxy(account.id)).toBe(proxy);
     expect(
       (await complete({ kind: "relogin", accountId: account.id })).id,
@@ -597,6 +603,7 @@ describe("Account Pooler logins", () => {
       throw new Error("Codex sign-in did not complete.");
     const savedAgent = agents[0];
     expect(agents).toHaveLength(4);
+    expect(pool.host.harness.sdk.callsTo("system.config")).toHaveLength(1);
     expect(new Set(agents).size).toBe(1);
     expect(savedAgent).toHaveProperty("closed", false);
     expect(await pool.store.readProxy(result.account.id)).toBe(proxy);
