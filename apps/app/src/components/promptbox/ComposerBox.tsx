@@ -223,6 +223,24 @@ const ignoreReportedSubmitError = () => {};
 
 const ENTER_SHORTCUT = { label: "Enter", ariaKeyshortcuts: "Enter" };
 
+async function runComposerSubmissionData(
+  key: string,
+  scope: PluginComposerHost["scope"],
+  run: ComposerBoxProps["onSubmit"],
+  extras?: ComposerSubmitExtras,
+) {
+  const pending = getComposerSubmissionData(key);
+  const unsubscribe = subscribeComposerSubmitted(scope, () => {
+    clearComposerSubmissionData(key, pending ?? undefined);
+  });
+  try {
+    if (pending === null && extras === undefined) await run();
+    else await run(resolveComposerSubmissionData(key, extras));
+  } finally {
+    unsubscribe();
+  }
+}
+
 function composerSubmission(
   submission: PromptBoxSubmissionConfig | undefined,
   onSubmit: ComposerBoxProps["onSubmit"],
@@ -502,21 +520,10 @@ function useComposerRendererHostApi({
     [draftStore, host, syntheticKey],
   );
   const key = boxHost.textEffectKey;
-  const runWithSubmissionData = async (
+  const runWithSubmissionData = (
     run: ComposerBoxProps["onSubmit"],
     extras?: ComposerSubmitExtras,
-  ) => {
-    const pending = getComposerSubmissionData(key);
-    const unsubscribe = subscribeComposerSubmitted(boxHost.scope, () => {
-      clearComposerSubmissionData(key, pending ?? undefined);
-    });
-    try {
-      if (pending === null && extras === undefined) await run();
-      else await run(resolveComposerSubmissionData(key, extras));
-    } finally {
-      unsubscribe();
-    }
-  };
+  ) => runComposerSubmissionData(key, boxHost.scope, run, extras);
   const inputSubmission = composerSubmission(
     submission === undefined
       ? undefined
