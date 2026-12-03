@@ -2,7 +2,9 @@
   "schemaVersion": 1,
   "bbVersion": "0.51.0",
   "upstreamCommit": "2f766f523f448b2e2167a5cf8370448e1ab93406",
-  "forkCommit": "233f32ff61e5c03243bdb85e44c3c028e8457df2",
+  "forkCommit": "de704719b0bb52dfa3c94549a052af4b9984d9c9",
+  "builtFromPrivateCommit": "233f32ff61e5c03243bdb85e44c3c028e8457df2",
+  "historySanitizationReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/publication.json",
   "pluginVersion": "0.1.5",
   "components": [
     "server",
@@ -11,14 +13,14 @@
     "dist"
   ],
   "runtimeSha256": {
-    "server": "043cdadb6d5955f4997d2a2126b82c3f92183d146027e558d5bfe57ef481d347",
+    "server": "a943fb6dda7deda925e37b71b526e48eb3e1aa4e641e14ea0840b5daceda2c21",
     "host-daemon": "53e38d5d748a00aba828114430a4626584e6b1050909cbd324b3dda155938327",
     "app": "113913bf660084d8f83d69f97207d7e2c01eba6d8b0d7d4c5e6fdc88f6faff22",
     "dist": "f6a39b222a2d9172f86fdd09d1950d1d0b5e9ff2de147107a44821841d47f504"
   },
-  "acceptedAt": "2026-12-03T13:20:09.521833+00:00",
+  "acceptedAt": "2026-12-03T13:23:40.299945+00:00",
   "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/bb-app.tar.gz",
-  "artifactSha256": "cf696a1b8cff5ee47b48d61b49e263b096d7a0a330ec8d22c0a3c69b23bd4d52",
+  "artifactSha256": "ec242db94030e637bb15f64a5e1c228198370d7e0ba86a21ec026553595d08b6",
   "checks": {
     "poolTests": 575,
     "coreTests": 38,
@@ -45,7 +47,7 @@
     "liveModelMenuPc": true
   },
   "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/bb-app.tar.gz",
-  "dependenciesArtifactSha256": "cf696a1b8cff5ee47b48d61b49e263b096d7a0a330ec8d22c0a3c69b23bd4d52",
+  "dependenciesArtifactSha256": "ec242db94030e637bb15f64a5e1c228198370d7e0ba86a21ec026553595d08b6",
   "managedStateBackup": "/home/bb/.local/state/bb-full-fork/antigravity-model-menu-13f541152/before-switch/bb-app-update.json",
   "nodeAbi": "137",
   "nodeVersion": "v24.22.1",

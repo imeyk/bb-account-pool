@@ -1,5 +1,9 @@
 # Antigravity в Account Pooler
 
+## Публикация завершена
+
+Очищенная история отправлена без исключений GitHub Push Protection и без force push в account-pool и feature/antigravity-pool. Перечитанные удалённые ссылки совпали на de704719b0bb52dfa3c94549a052af4b9984d9c9, main осталась b0ddaad731565d7e4de68d824120d802fc78f7d5. Мерж в очищенной истории - f5a698fac77bdcc035dc5682f7b5011bfc664942; опубликованный коммит реализации приватных параметров - a16a0bdc62d3d6bd55f2008cd6d9c136d723c884. Проверены 11777 отправляемых объектов: старых OAuth-значений нет, текущий tree при очистке не изменился. Предыдущая опубликованная история f6a904262 осталась предком. Действующие локальные ветки переведены на очищенную историю, старые объекты удерживаются только локальной ссылкой refs/private/antigravity-before-oauth-sanitization. Старые SHA в предыдущих разделах относятся к приватной истории и артефактам. accepted-runtime.json ссылается на эквивалентный опубликованный исходный коммит, исходная сборочная SHA сохранена в builtFromPrivateCommit. Квитанция и карта коммитов находятся в ~/.local/state/bb-full-fork/antigravity-private-oauth/publication.json и public.git/filter-repo/commit-map.
+
 ## Приватные OAuth-параметры
 
 Пользователь выбрал удаление OAuth-параметров из публичного кода, без исключений GitHub Push Protection. Встроенные Client ID и Client Secret удалены. Новые секретные настройки antigravityClientId и antigravityClientSecret читаются только сервером. CLI bb pool antigravity-client set --credentials-stdin принимает JSON с clientId и clientSecret; команда без set возвращает только configured. Поля хранятся стандартным SDK в plugins/account-pool/secrets с правами 0600. Параметры текущей установки перенесены в эти файлы без вывода значений. Отсутствие конфигурации не останавливает плагин и не уничтожает аккаунты: вход требует настройки, обновление токена возвращает временную ошибку. Начатый вход сохраняет ту же пару до обмена кода.
