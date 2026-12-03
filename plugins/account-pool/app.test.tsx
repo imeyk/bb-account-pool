@@ -253,7 +253,12 @@ it.each(["thread", "new-thread"] as const)(
         composer: {
           scope:
             kind === "thread"
-              ? { kind, threadId: "one", projectId: "project", environmentId: null }
+              ? {
+                  kind,
+                  threadId: "one",
+                  projectId: "project",
+                  environmentId: null,
+                }
               : { kind, projectId: null },
           selection: { providerId: "acp-antigravity" },
         },
@@ -1360,12 +1365,24 @@ describe("Account Pool settings", () => {
     const row = await slot.findByRole("button", {
       name: "Open person@example.com",
     });
-    expect(within(row).getByText("Gemini · 5 ч")).toBeTruthy();
-    expect(within(row).getByText("Gemini · 7 д")).toBeTruthy();
-    expect(within(row).getByText("87% осталось")).toBeTruthy();
-    expect(within(row).getByText("96% осталось")).toBeTruthy();
-    expect(within(row).getAllByText("100% осталось")).toHaveLength(2);
-    expect(within(row).getAllByText("Сброс не указан")).toHaveLength(2);
+    const summary = within(
+      within(row).getByRole("table", { name: "Остаток квоты Antigravity" }),
+    );
+    expect(summary.getAllByRole("row")).toHaveLength(3);
+    expect(summary.getByRole("columnheader", { name: "Остаток" })).toBeTruthy();
+    expect(
+      summary.getByRole("cell", { name: "Gemini · 5 ч: 87% осталось" })
+        .textContent,
+    ).toBe("87%");
+    expect(
+      summary.getByRole("cell", { name: "Gemini · 7 д: 96% осталось" })
+        .textContent,
+    ).toBe("96%");
+    expect(
+      summary.getByRole("cell", { name: "Claude/GPT · 5 ч: 100% осталось" })
+        .title,
+    ).toBe("Сброс не указан");
+    expect(summary.getAllByText("100%")).toHaveLength(2);
     fireEvent.click(row);
     const dialog = within(await slot.findByRole("dialog"));
     expect(dialog.getByText("Claude/GPT · 5 ч")).toBeTruthy();

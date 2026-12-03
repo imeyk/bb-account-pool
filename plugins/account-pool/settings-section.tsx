@@ -794,6 +794,84 @@ function QuotaValue({
   );
 }
 
+function AntigravityQuotaSummary({
+  slots,
+  threshold,
+  refreshing,
+  now,
+}: {
+  slots: QuotaSlot[];
+  threshold: number;
+  refreshing: boolean;
+  now: number;
+}) {
+  return (
+    <span
+      role="table"
+      aria-label="Остаток квоты Antigravity"
+      className={cn(
+        "grid grid-cols-[auto_2.75rem_2.75rem] gap-x-3 gap-y-0.5 whitespace-nowrap text-xs tabular-nums transition-opacity @min-[32rem]/account-row:ml-4",
+        refreshing && "opacity-50",
+      )}
+    >
+      <span role="row" className="contents text-2xs text-muted-foreground">
+        <span role="columnheader">Остаток</span>
+        <span role="columnheader" className="text-right">
+          5 ч
+        </span>
+        <span role="columnheader" className="text-right">
+          7 д
+        </span>
+      </span>
+      {(
+        [
+          ["gemini", "Gemini"],
+          ["3p", "Claude/GPT"],
+        ] as const
+      ).map(([family, label]) => (
+        <span role="row" className="contents" key={family}>
+          <span role="rowheader" className="text-muted-foreground">
+            {label}
+          </span>
+          {(
+            [
+              ["5h", "5 ч"],
+              ["weekly", "7 д"],
+            ] as const
+          ).map(([period, periodLabel]) => {
+            const slot = slots.find(
+              (value) => value.key === `antigravity:quota:${family}-${period}`,
+            );
+            const remaining =
+              slot?.utilization == null ? null : 1 - slot.utilization;
+            const resetAt = slot?.resetAt;
+            return (
+              <span
+                role="cell"
+                key={period}
+                className={cn(
+                  "text-right font-medium",
+                  slot
+                    ? quotaToneClass(slot, threshold)
+                    : "text-subtle-foreground/75",
+                )}
+                aria-label={`${label} · ${periodLabel}: ${remaining == null ? "нет данных" : `${percent(remaining)} осталось`}`}
+                title={
+                  resetAt == null
+                    ? "Сброс не указан"
+                    : `Сброс через ${remainingQuotaTime(resetAt, now)} · ${new Date(resetAt).toLocaleString()}`
+                }
+              >
+                {percent(remaining)}
+              </span>
+            );
+          })}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 const restrictAccountDragToVerticalAxis: Modifier = ({ transform }) => ({
   ...transform,
   x: 0,
@@ -912,14 +990,24 @@ function AccountRow({
                 "@min-[32rem]/account-row:flex-nowrap",
             )}
           >
-            {slots.map((slot) => (
-              <QuotaValue
-                key={slot.key}
-                slot={slot}
+            {account.provider === "antigravity" &&
+            slots.some((slot) => slot.remaining) ? (
+              <AntigravityQuotaSummary
+                slots={slots}
                 threshold={threshold}
                 refreshing={refreshing}
+                now={now}
               />
-            ))}
+            ) : (
+              slots.map((slot) => (
+                <QuotaValue
+                  key={slot.key}
+                  slot={slot}
+                  threshold={threshold}
+                  refreshing={refreshing}
+                />
+              ))
+            )}
             {resetWindows.length > 0 && (
               <div className="min-w-24 text-left tabular-nums @min-[32rem]/account-row:text-right">
                 <div className="text-2xs uppercase tracking-wide text-subtle-foreground/75">

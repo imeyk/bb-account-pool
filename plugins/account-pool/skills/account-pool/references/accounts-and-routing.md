@@ -163,6 +163,8 @@ the saved account and proxy. Settings show remaining quota for Gemini and
 Claude/GPT, each with a five-hour and weekly window. Reset time is displayed
 only when Google reports it. `bb pool account refresh <id>` refreshes the same
 checker manually; the normal pool refresh loop updates it automatically.
+Account rows use a compact two-row remaining-quota table with shared window
+headings. Hover a percentage for its reset time, or open the account for details.
 The chat account selector shows the consumed percentage for the same four
 windows, including zero usage. Missing observations are shown as unknown.
 JSON stores the four buckets under `familyWeekly` as
