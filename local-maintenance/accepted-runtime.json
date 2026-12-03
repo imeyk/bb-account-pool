@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "bbVersion": "0.51.0",
   "upstreamCommit": "2f766f523f448b2e2167a5cf8370448e1ab93406",
-  "forkCommit": "6ea26322e9754011eafd61446328974b3149f876",
+  "forkCommit": "233f32ff61e5c03243bdb85e44c3c028e8457df2",
   "pluginVersion": "0.1.5",
   "components": [
     "server",
@@ -11,16 +11,16 @@
     "dist"
   ],
   "runtimeSha256": {
-    "server": "0432328e3d3ff37f7bd1d58780f87afd593526a88db776728c604fefcc9b29be",
+    "server": "043cdadb6d5955f4997d2a2126b82c3f92183d146027e558d5bfe57ef481d347",
     "host-daemon": "53e38d5d748a00aba828114430a4626584e6b1050909cbd324b3dda155938327",
     "app": "113913bf660084d8f83d69f97207d7e2c01eba6d8b0d7d4c5e6fdc88f6faff22",
     "dist": "f6a39b222a2d9172f86fdd09d1950d1d0b5e9ff2de147107a44821841d47f504"
   },
-  "acceptedAt": "2026-12-03T12:45:01.658929+00:00",
-  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-compact-quota/bb-app.tar.gz",
-  "artifactSha256": "c074dce8575b8fe10f35c9fa1f9f6475fd8b50d5e4df1dec9eff46438e9c2cef",
+  "acceptedAt": "2026-12-03T13:20:09.521833+00:00",
+  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/bb-app.tar.gz",
+  "artifactSha256": "cf696a1b8cff5ee47b48d61b49e263b096d7a0a330ec8d22c0a3c69b23bd4d52",
   "checks": {
-    "poolTests": 567,
+    "poolTests": 575,
     "coreTests": 38,
     "sdkTests": 104,
     "bootSmoke": true,
@@ -39,18 +39,20 @@
     "liveThreadAccountUsage": true,
     "liveCompactQuotaDesktop": true,
     "liveCompactQuotaMobile": true,
+    "privateOAuthClient": true,
+    "livePrivateOAuthRefresh": true,
     "liveModelMenuVps": true,
     "liveModelMenuPc": true
   },
-  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-compact-quota/bb-app.tar.gz",
-  "dependenciesArtifactSha256": "c074dce8575b8fe10f35c9fa1f9f6475fd8b50d5e4df1dec9eff46438e9c2cef",
+  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/bb-app.tar.gz",
+  "dependenciesArtifactSha256": "cf696a1b8cff5ee47b48d61b49e263b096d7a0a330ec8d22c0a3c69b23bd4d52",
   "managedStateBackup": "/home/bb/.local/state/bb-full-fork/antigravity-model-menu-13f541152/before-switch/bb-app-update.json",
   "nodeAbi": "137",
   "nodeVersion": "v24.22.1",
   "forkRef": "refs/heads/feature/antigravity-pool",
   "artifactIncludesProductionDependencies": true,
   "userApprovedProductionInstall": true,
-  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-compact-quota/deployment.json",
+  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/deployment.json",
   "rollbackPackage": "/home/bb/.local/state/bb-full-fork/antigravity-model-menu-13f541152/candidate",
-  "rollbackPlugin": "/home/bb/.local/state/bb-full-fork/antigravity-compact-quota/previous-plugin"
+  "rollbackPlugin": "/home/bb/.local/state/bb-full-fork/antigravity-private-oauth/previous-plugin"
 }

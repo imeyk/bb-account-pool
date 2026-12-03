@@ -85,7 +85,9 @@ bb pool antigravity-client --json
 ```
 
 The status command returns only `configured`. Both settings are secret fields
-stored in 0600 files, outside the database, frontend and published source.
+stored in 0600 files, outside the database and published source. The settings
+view does not reveal either value. The OAuth authorization URL necessarily
+contains the client ID; the client secret is used only on the server.
 They can also be updated through the SDK plugin-settings API using
 `antigravityClientId` and `antigravityClientSecret`. No real values are bundled.
 Missing settings prevent sign-in and token refresh; existing account secrets
