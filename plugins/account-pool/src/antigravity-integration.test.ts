@@ -192,10 +192,19 @@ it.each([true, false])(
     expect(
       f.entries.find((entry) => entry.name === "AGY_LLM_GATEWAY_URL")?.value,
     ).toEqual({ serverPath: "/api/v1/plugins/account-pool/http/antigravity" });
+    expect(
+      f.entries.find((entry) => entry.name === "AGY_LLM_GATEWAY_HEADERS")
+        ?.value,
+    ).toBe(JSON.stringify({ "x-bb-account-pool-token": f.token }));
     const catalog = await f.fetchHttp(
       "GET",
       "/antigravity/v1beta/models?pageSize=1000",
-      { headers: { authorization: `Bearer ${f.token}` } },
+      {
+        headers: {
+          authorization: "Bearer bb-machine-proxy-auth",
+          "x-bb-account-pool-token": f.token,
+        },
+      },
     );
     expect(catalog.status).toBe(200);
     expect(await catalog.json()).toMatchObject({

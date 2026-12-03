@@ -30,6 +30,7 @@ import {
 } from "./contracts.js";
 import {
   AVAILABILITY_PATH,
+  HUB_TOKEN_HEADER,
   PARENT_TOKEN_ENV,
   PARENT_URL_ENV,
   ParentAvailability,
@@ -101,6 +102,7 @@ const PROVIDER_ROUTING_ENV: Record<PoolProvider, readonly string[]> = {
   antigravity: [
     "AGY_LLM_GATEWAY_URL",
     "AGY_LLM_GATEWAY_API_KEY",
+    "AGY_LLM_GATEWAY_HEADERS",
     "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
   ],
 };
@@ -641,6 +643,14 @@ export function createAccountPoolPlugin(
           name: "AGY_LLM_GATEWAY_API_KEY",
           value: threadId ? `${token}.${threadId}` : token,
           reason: "Account Pooler hub token for this machine",
+        },
+        {
+          name: "AGY_LLM_GATEWAY_HEADERS",
+          value: JSON.stringify({
+            [HUB_TOKEN_HEADER]: threadId ? `${token}.${threadId}` : token,
+          }),
+          reason:
+            "Preserve pool authentication through the machine's authenticated BB proxy",
         },
         {
           name: "AGY_LLM_GATEWAY_WIRE_PROTOCOL",

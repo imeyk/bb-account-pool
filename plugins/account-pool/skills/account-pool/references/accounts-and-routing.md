@@ -54,6 +54,11 @@ preserving the source thread's saved account. Draft choices last for the browser
 page lifetime; after submission the account is saved on the destination thread.
 The host must have the provider CLI installed. An account login in the pool does
 not install the agent; unavailable providers fail selection explicitly.
+Antigravity sends its pool token in `AGY_LLM_GATEWAY_HEADERS` as
+`x-bb-account-pool-token`, preserving it through BB's authenticated machine
+proxy even when that proxy replaces `Authorization`. The adapter removes this
+internal header before contacting Google. Gateway headers are cleared together
+with the other gateway variables when parent routing is neutralized.
 
 Every command accepts `--json` and `--help`. `bb pool --help` lists the
 commands; `bb pool <command> --help` prints that command's arguments, options,
