@@ -1,5 +1,21 @@
 # APIs To Audit
 
+## Composer model menu actions
+
+`ComposerCustomization.actions[].experimental_placement` selects `toolbar`
+(the default) or `model-menu`. The real composer model picker renders menu
+actions below provider tabs and above search/models through the same scoped
+PluginSlotMount path as toolbar actions. Each contribution appears only at its
+selected placement. A standalone picker without a composer omits these actions.
+Button activation closes the model menu so actions can open their registered
+composer popup. Menu actions mount only while the menu is open; persistent
+effects belong on another composer surface. Account Pooler uses this placement.
+
+Before stabilization, audit keyboard and compact drawer popup transitions,
+multiple plugin layouts, and limits/overflow for many menu actions. The shared
+picker used by core is the only implementation; plugins do not get a parallel
+model-picker behavior.
+
 ## First-party composer submission data
 
 `PluginComposerApi.internal_DO_NOT_USE_submissionData` and

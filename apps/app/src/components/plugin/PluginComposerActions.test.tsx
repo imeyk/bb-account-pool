@@ -21,7 +21,15 @@ import {
   resetPluginComposerActionUsageForTest,
 } from "@/lib/plugin-composer-action-usage";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
-import { ComposerActionsSlot } from "./PluginComposerActions";
+import {
+  ComposerActionsSlot,
+  ComposerModelMenuActions,
+} from "./PluginComposerActions";
+import {
+  createComposerDraftStore,
+  PluginComposerHostProvider,
+  PluginComposerViewProvider,
+} from "./plugin-composer-host";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 
 const VIEW: ComposerView = {
@@ -70,6 +78,89 @@ function registerPlugin(
 function renderActions() {
   return render(<ComposerActionsSlot view={VIEW} />);
 }
+
+describe("model menu placement", () => {
+  beforeEach(() => {
+    resetPluginSlotStoreForTest();
+    resetAllCrashedPluginSlotsForTest();
+  });
+  afterEach(() => cleanup());
+
+  it("renders model-menu actions only in the model menu with the owning composer", () => {
+    const activate = vi.fn();
+    setPluginSlotRegistrations(
+      "accounts",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "choice",
+            actions: [
+              {
+                id: "toolbar",
+                component: () => <button>Toolbar action</button>,
+              },
+              {
+                id: "account",
+                experimental_placement: "model-menu",
+                component: () => <button>Chosen account</button>,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const draft = createComposerDraftStore({
+      text: "draft",
+      mentions: [],
+      attachments: [],
+    });
+    const host = {
+      scope: VIEW.scope,
+      textEffectKey: "model-menu-test",
+      ...draft,
+      focus: () => {},
+    };
+    render(
+      <PluginComposerHostProvider value={host}>
+        <PluginComposerViewProvider view={VIEW} draft={draft}>
+          <div data-testid="toolbar">
+            <ComposerActionsSlot view={VIEW} />
+          </div>
+          <ComposerModelMenuActions onActivate={activate} />
+        </PluginComposerViewProvider>
+      </PluginComposerHostProvider>,
+    );
+    expect(
+      within(screen.getByTestId("toolbar")).queryByText("Chosen account"),
+    ).toBeNull();
+    expect(screen.getAllByText("Chosen account")).toHaveLength(1);
+    expect(screen.getAllByText("Toolbar action")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Chosen account" }));
+    expect(activate).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits model-menu actions outside a composer", () => {
+    setPluginSlotRegistrations(
+      "accounts",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "choice",
+            actions: [
+              {
+                id: "account",
+                experimental_placement: "model-menu",
+                component: () => <button>Chosen account</button>,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    render(<ComposerModelMenuActions onActivate={() => {}} />);
+    expect(screen.queryByText("Chosen account")).toBeNull();
+  });
+});
 
 function inlinePluginIds(): string[] {
   return Array.from(

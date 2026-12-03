@@ -2,6 +2,28 @@ import { describe, expect, it, vi } from "vitest";
 import { collectPluginAppRegistrations } from "../internal/plugin-app-collector.js";
 import { collectComposerCustomization } from "../internal/composer-customization-validation.js";
 
+it("preserves model-menu action placement and rejects unknown placements", () => {
+  const component = () => null;
+  const rejected = vi.fn();
+  const registration = collectComposerCustomization(
+    {
+      id: "accounts",
+      actions: [
+        { id: "account", component, experimental_placement: "model-menu" },
+        { id: "legacy", component },
+        { id: "invalid", component, experimental_placement: "unknown" },
+      ],
+    },
+    new Set(),
+    rejected,
+  );
+  expect(registration?.actions).toEqual([
+    { id: "account", component, experimental_placement: "model-menu" },
+    { id: "legacy", component },
+  ]);
+  expect(rejected).toHaveBeenCalledTimes(1);
+});
+
 describe("composer plus-menu upgrade from SDK 0.4.108", () => {
   it("retains legacy action callbacks in the plus menu after removing the send-menu API", () => {
     const legacy = { id: "legacy", label: "Legacy", run: vi.fn() };

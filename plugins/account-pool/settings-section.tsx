@@ -2950,7 +2950,7 @@ function submissionAccountId(data: unknown): string | null {
     : null;
 }
 
-export function ComposerAccount() {
+function useComposerAccount() {
   const composer = useComposer();
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const threadId =
@@ -3011,33 +3011,46 @@ export function ComposerAccount() {
       : loadError
         ? "Проверить аккаунт"
         : "Авто";
+  return { composer, label, selected, matchesProvider };
+}
+
+export function ComposerAccountObserver() {
+  useComposerAccount();
+  return null;
+}
+
+export function ComposerAccount() {
+  const { composer, label, selected, matchesProvider } = useComposerAccount();
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="h-7 min-w-0 max-w-48 shrink gap-1.5 px-1.5 text-xs"
-      aria-label={`Аккаунт: ${label}`}
-      disabled={composer.isRunning || composer.isSubmitting}
-      onClick={() => {
-        composer.experimental_openPopup("account-choice");
-      }}
-    >
-      <Icon
-        name={matchesProvider ? "UserRound" : "Layers"}
-        className="size-3.5 shrink-0"
-      />
-      <span
-        className="truncate"
-        title={
-          matchesProvider
-            ? `${providerTitle(selected.provider)}: ${selected.label}`
-            : label
-        }
+    <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1">
+      <span className="text-xs text-muted-foreground">Аккаунт</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 min-w-0 max-w-48 shrink gap-1.5 px-1.5 text-xs"
+        aria-label={`Аккаунт: ${label}`}
+        disabled={composer.isRunning || composer.isSubmitting}
+        onClick={() => {
+          composer.experimental_openPopup("account-choice");
+        }}
       >
-        {label}
-      </span>
-    </Button>
+        <Icon
+          name={matchesProvider ? "UserRound" : "Layers"}
+          className="size-3.5 shrink-0"
+        />
+        <span
+          className="truncate"
+          title={
+            matchesProvider && selected
+              ? `${providerTitle(selected.provider)}: ${selected.label}`
+              : label
+          }
+        >
+          {label}
+        </span>
+      </Button>
+    </div>
   );
 }
 

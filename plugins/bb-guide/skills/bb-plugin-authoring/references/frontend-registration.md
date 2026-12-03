@@ -87,7 +87,10 @@ export default definePluginApp((app) => {
   });
   app.composer.customize({
     id: "prompt-tools",
-    actions: [{ id: "improve", component: ImprovePromptAction }],
+    actions: [
+      { id: "improve", component: ImprovePromptAction },
+      { id: "account", component: AccountAction, experimental_placement: "model-menu" },
+    ],
     plusMenu: [
       {
         id: "append-checklist",

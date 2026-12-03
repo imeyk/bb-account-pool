@@ -36,6 +36,7 @@ import { PluginSlotMount } from "./PluginSlotMount";
 import {
   composerScopeIdentity,
   useOptionalPluginComposerStaticView,
+  useOptionalPluginComposerView,
   usePluginComposerHost,
 } from "./plugin-composer-host";
 
@@ -67,8 +68,15 @@ export function ComposerActionsSlot({
 }) {
   const providedView = useOptionalPluginComposerStaticView();
   const composerView = view ?? providedView;
-  const actions = useResolvedComposerActions(
+  const resolvedActions = useResolvedComposerActions(
     includePluginContributions ? (composerView?.scope.kind ?? null) : null,
+  );
+  const actions = useMemo(
+    () =>
+      resolvedActions.filter(
+        ({ action }) => action.experimental_placement !== "model-menu",
+      ),
+    [resolvedActions],
   );
   const scopeKey =
     composerView === undefined
@@ -82,6 +90,48 @@ export function ComposerActionsSlot({
       ) : null}
       {children}
     </>
+  );
+}
+
+export function ComposerModelMenuActions({
+  onActivate,
+}: {
+  onActivate: () => void;
+}) {
+  const host = usePluginComposerHost();
+  const view = useOptionalPluginComposerView();
+  const actions = useResolvedComposerActions(
+    host === null ? null : (view?.scope.kind ?? null),
+  ).filter(({ action }) => action.experimental_placement === "model-menu");
+  if (host === null || actions.length === 0) return null;
+  const scopeKey = composerScopeIdentity(host.scope);
+  return (
+    <div
+      className="flex shrink-0 flex-col border-b border-border px-2.5 py-1"
+      data-plugin-composer-model-menu-actions=""
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("button"))
+          onActivate();
+      }}
+    >
+      {actions.map(({ key, pluginId, customizationId, action }) => (
+        <div
+          key={`${key}/${scopeKey}`}
+          className="min-w-0"
+          data-plugin-composer-action=""
+          data-plugin-composer-action-placement="model-menu"
+        >
+          <PluginSlotMount
+            pluginId={pluginId}
+            slotKind="composerAction"
+            slotId={`${customizationId}/${action.id}`}
+            crashFallback={<></>}
+          >
+            <action.component />
+          </PluginSlotMount>
+        </div>
+      ))}
+    </div>
   );
 }
 

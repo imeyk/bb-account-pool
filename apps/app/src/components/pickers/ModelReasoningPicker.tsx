@@ -31,6 +31,7 @@ import {
   COARSE_POINTER_TEXT_SM_CLASS,
 } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
+import { ComposerModelMenuActions } from "@/components/plugin/PluginComposerActions";
 import { Skeleton } from "@bb/shared-ui/skeleton";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import { cn } from "@bb/shared-ui/lib/utils";
@@ -1146,6 +1147,7 @@ export function ModelReasoningPicker({
           </div>
         ) : null}
 
+        <ComposerModelMenuActions onActivate={() => setOpen(false)} />
         {showSearchInput ? (
           <ModelSearchInput
             inputRef={searchInputRef}

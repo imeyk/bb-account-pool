@@ -255,9 +255,20 @@ function parseRegions(
     NonNullable<ComposerCustomization["actions"]>[number]
   >(`${kind}.actions`, registration.actions, onRejected, (entryKind, value) => {
     const entry = value as Record<string, unknown> | null;
+    const placement = entry?.experimental_placement;
+    if (
+      placement !== undefined &&
+      placement !== "toolbar" &&
+      placement !== "model-menu"
+    ) {
+      throw new Error(
+        `${entryKind}: "experimental_placement" must be "toolbar" or "model-menu"`,
+      );
+    }
     return {
       id: requireSlotId(entryKind, entry?.id),
       component: requireComponent(entryKind, entry?.component),
+      ...(placement === undefined ? {} : { experimental_placement: placement }),
     };
   });
   const banners = parseContributionArray<

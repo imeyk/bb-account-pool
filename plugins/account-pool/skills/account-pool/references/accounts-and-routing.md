@@ -44,9 +44,10 @@ It does not revoke the Google, ChatGPT or Claude session outside the pool.
 API key accounts retain **Remove**. `bb pool account logout <id>` is an alias
 of `account remove` and performs the same local removal.
 
-The composer's account button appears before the model picker. Choosing an
+The account selector appears inside the model picker menu, above the model list.
+Choosing an
 account immediately selects its provider and reloads that provider's models.
-The chosen account label stays visible after closing the popup. Enter and the
+The chosen account label appears in that menu. Enter and the
 normal send button use that choice; there is no separate send step in the popup.
 Changing provider clears a pending choice for another provider. In an existing
 thread, choosing another provider prepares the normal new-thread handoff while

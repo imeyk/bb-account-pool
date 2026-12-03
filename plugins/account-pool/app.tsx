@@ -15,12 +15,30 @@ const ComposerAccount = experimental_lazy(() =>
     default: module.ComposerAccount,
   })),
 );
+const ComposerAccountObserver = experimental_lazy(() =>
+  import("./settings-section.js").then((module) => ({
+    default: module.ComposerAccountObserver,
+  })),
+);
 
 export default definePluginApp((app) => {
   app.composer.customize({
     id: "codex-account",
     scopes: ["thread", "new-thread"],
-    actions: [{ id: "selected-account", component: ComposerAccount }],
+    actions: [
+      {
+        id: "selected-account",
+        component: ComposerAccount,
+        experimental_placement: "model-menu",
+      },
+    ],
+    banners: [
+      {
+        id: "account-choice-observer",
+        chrome: "bare",
+        component: ComposerAccountObserver,
+      },
+    ],
     experimental_popups: [
       {
         id: "account-choice",

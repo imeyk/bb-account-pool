@@ -5114,7 +5114,12 @@ export interface ComposerCustomization {
    * expands. bb shows the first three plugins' actions inline and the rest
    * behind a "More plugin actions" button.
    */
-  actions?: readonly { id: string; component: ComponentType }[];
+  actions?: readonly {
+    id: string;
+    component: ComponentType;
+    /** Placement in the composer toolbar (default) or its model picker menu. Model-menu actions close the picker after activation and mount only while it is open; use a separate persistent surface for lifecycle effects. */
+    experimental_placement?: "toolbar" | "model-menu";
+  }[];
   banners?: readonly {
     id: string;
     /** Host chrome around the banner. Defaults to `"card"`. */

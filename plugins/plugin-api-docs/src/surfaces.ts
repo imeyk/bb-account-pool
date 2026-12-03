@@ -963,6 +963,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         bullets: [
           "Rewrite the draft, for example to rephrase it or insert a template",
           "Open a popup anchored to the prompt box",
+          "Place an action inside the composer model menu above model search",
           "Run from a keyboard shortcut people can rebind",
         ],
         apiSymbols: [
@@ -971,6 +972,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "ComposerInsertPart",
           "ComposerInsertOptions",
           "ComposerCustomization.experimental_popups",
+          "ComposerCustomization.actions",
           "ExperimentalComposerPopupRegistration",
           "PluginComposerApi.experimental_openPopup",
           "PluginComposerApi.experimental_closePopup",
