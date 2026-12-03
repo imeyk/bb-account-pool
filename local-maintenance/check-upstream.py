@@ -11,204 +11,257 @@ import tempfile
 from urllib.request import Request, urlopen
 
 
-ROOT = Path.cwd()
-POOL = "plugins/account-pool"
+ROOT = Path.cwd().resolve()
 BASE = "refs/heads/local/upstream-base"
 FORK = "refs/heads/local/account-pool"
-REPO = "https://github.com/get-bb/bb"
-PUBLIC = "https://github.com/imeyk/bb-account-pool"
-TRACKED = (POOL, "docs/configuration.md")
-STATE = ROOT / ".git" / "pool-update-plans"
-
-
-def verify_candidate(tree, version, log):
-    recipe = """set -eu
-mkdir /tmp/bb-candidate
-cd /tmp/bb-candidate
-tar xf -
-corepack enable pnpm
-pnpm --filter bb-plugin-account-pool... --filter @bb/app... install --frozen-lockfile --ignore-scripts --child-concurrency=2
-pnpm --filter bb-plugin-account-pool... rebuild better-sqlite3 esbuild
-pnpm --filter @bb/process-utils generate:profile-worker
-pnpm --filter @get-bb/plugin-sdk build
-pnpm --filter @get-bb/plugin-sdk build:types
-pnpm --filter @bb/plugin-build generate
-pnpm --filter @bb/plugin-build build
-pnpm --filter bb-plugin-account-pool typecheck
-pnpm --filter bb-plugin-account-pool prepare:bundled
-pnpm --filter bb-plugin-account-pool exec vitest run --maxWorkers=2
-artifact="/tmp/account-pool-bb-$BB_RELEASE_VERSION.tar.gz"
-tar -czf "$artifact" -C plugins/account-pool/.bundled-runtime .
-mkdir /tmp/unpacked
-cd /tmp/unpacked
-tar -xzf "$artifact"
-test -s skills/account-pool/references/flag-artwork-license.txt
-node -e '
-const fs = require("node:fs")
-const { bb } = require("./package.json")
-if (bb.name !== "Account Pooler (Fork)") throw Error("Unexpected plugin name")
-for (const entry of ["server", "app"]) {
-    const meta = require("./dist/" + entry + ".meta.json")
-    if (meta.pluginId !== "account-pool" || meta.builtWith.bbVersion !== process.env.BB_RELEASE_VERSION)
-        throw Error("Incompatible " + entry + " metadata")
-    if (!fs.statSync(bb[entry]).isFile()) throw Error("Missing " + entry)
-}'
-sha256sum "$artifact"
-"""
-    with log.open("wb") as report:
-        with subprocess.Popen(["git", "archive", tree], cwd=ROOT, stdout=subprocess.PIPE) as archive:
-            try:
-                result = subprocess.run([
-                    "docker", "run", "--rm", "-i", "--label", "io.bb.cleanup=temporary",
-                    "--cpus=2", "--memory=5g", "--pids-limit=512",
-                    "--env", f"BB_RELEASE_VERSION={version}",
-                    "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623",
-                    "timeout", "680", "sh", "-c", recipe,
-                ], stdin=archive.stdout, stdout=report, stderr=report, timeout=740)
-            finally:
-                archive.stdout.close()
-        return result.returncode == 0 and archive.returncode == 0
+REPO = "https://github.com/get-bb/bb.git"
+EXCLUDED = ("local-maintenance", ".Codex", ".claude", ".github/workflows", "AGENTS.md",
+            "CLAUDE.md", "README.md", "**/AGENTS.md", "**/CLAUDE.md", "**/README.md")
+PATHS = (".", *(f":(exclude){path}" for path in EXCLUDED))
+COMPONENTS = ("server", "host-daemon", "app", "dist")
+STATE = None
 
 
 def git(*args, **kwargs):
-    return subprocess.run(["git", "-C", str(ROOT), *args], check=True,
-                          capture_output=True, **kwargs).stdout
+    return subprocess.run(["git", "--no-pager", "-C", str(ROOT), *args], check=True,
+                          capture_output=True, timeout=60, **kwargs).stdout
 
 
 def rev(ref):
-    return git("rev-parse", "--verify", ref).decode().strip()
+    return git("rev-parse", "--verify", ref + "^{commit}").decode().strip()
 
 
-def changed(left, right):
-    return git("diff", "--name-only", left, right, "--", *TRACKED).decode().splitlines()
+def digest(directory):
+    checksum = hashlib.sha256()
+    if not directory.is_dir():
+        raise ValueError("Отсутствует компонент runtime: " + directory.name)
+    for path in sorted(directory.rglob("*")):
+        if path.is_file():
+            checksum.update(str(path.relative_to(directory)).encode() + b"\0")
+            checksum.update(hashlib.sha256(path.read_bytes()).digest())
+    return checksum.hexdigest()
 
 
-def save(path, body):
+def file_hash(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def save(path, data):
+    body = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         stream.write(body.encode())
         tmp = stream.name
     os.replace(tmp, path)
 
 
-def check():
+def now():
+    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))).isoformat()
+
+
+def report(status, reason, **details):
+    record = dict(schemaVersion=1, status=status, installed=status == "healthy", reason=reason,
+                  checkedAt=now(), **details)
+    save(STATE / "latest.json", record)
+    lines = ["# Проверка полного форка BB", "", f"Состояние: {status}. {reason}",
+             "", f"Время YEKT: {record['checkedAt']}."]
+    for key in ("bbVersion", "upstreamCommit", "forkCommit", "artifact", "artifactSha256", "log"):
+        if key in details:
+            lines += ["", f"{key}: {details[key]}."]
+    lines += ["", "Кандидат не устанавливается автоматически. Ручные UI, proxy и live fingerprint проверки не выполнены.", ""]
+    save(STATE / "latest.md", "\n".join(lines))
+    if status != "healthy":
+        print(f"BB: {status}. {reason} План: {STATE / 'latest.md'}")
+    return 1 if status == "blocked" else 0
+
+
+def bb_json(*args):
+    result = subprocess.run(["bb", *args, "--json"], cwd=ROOT, check=True,
+                            capture_output=True, timeout=20)
+    return json.loads(result.stdout)
+
+
+def runtime_health(accepted):
+    if accepted.get("schemaVersion") != 1 or accepted.get("components") != list(COMPONENTS):
+        raise ValueError("Неверная схема принятого runtime")
+    for field in ("upstreamCommit", "forkCommit"):
+        if not re.fullmatch(r"[0-9a-f]{40}", accepted.get(field, "")):
+            raise ValueError("Неверный commit в manifest")
+    updates = bb_json("updates", "app", "auto")
+    if updates.get("autoUpdate") is not False:
+        raise ValueError("Автоматическое обновление BB включено или его состояние неизвестно")
+    if updates.get("scheduled") is not None:
+        raise ValueError("Ожидает запланированное обновление BB")
+    plugin = next(p for p in bb_json("plugin", "list")["plugins"] if p["id"] == "account-pool")
+    live = Path(plugin["rootDir"]).resolve(strict=True)
+    if (plugin.get("source") != "builtin:account-pool" or plugin.get("status") != "running"
+            or plugin.get("version") != accepted.get("pluginVersion")
+            or accepted.get("pluginVersion") != "0.1.5"
+            or live.parts[-4:] != ("server", "dist", "builtin-plugins", "account-pool")):
+        raise ValueError("Работающий Account Pooler не соответствует принятой установке")
+    runtime = live.parents[3]
+    meta = json.loads((live / "dist/server.meta.json").read_text())
+    package = json.loads((runtime / "package.json").read_text())
+    if (meta["builtWith"]["bbVersion"] != accepted["bbVersion"]
+            or package["version"] != accepted["bbVersion"]):
+        raise ValueError("Версия работающего сервера отличается от manifest")
+    hashes = {component: digest(runtime / component) for component in COMPONENTS}
+    if hashes != accepted.get("runtimeSha256"):
+        raise ValueError("Обнаружено изменение runtime относительно принятого manifest")
+    return hashes
+
+
+def latest_release():
     request = Request("https://api.github.com/repos/get-bb/bb/releases/latest",
-                      headers={"User-Agent": "bb-account-pool-release-monitor"})
+                      headers={"User-Agent": "bb-full-fork-monitor"})
     with urlopen(request, timeout=20) as response:
-        tag = json.load(response)["tag_name"]
-    if not re.fullmatch(r"desktop-v\d+\.\d+\.\d+", tag):
-        raise ValueError(f"Неизвестный формат стабильного релиза {tag!r}")
-    git("fetch", "--quiet", "--depth=1", "--no-tags", REPO + ".git",
-        f"+refs/tags/{tag}:refs/pool-monitor/release",
-        "+refs/heads/main:refs/pool-monitor/main", timeout=100)
-    git("fetch", "--quiet", "--depth=1", "--no-tags", PUBLIC + ".git",
-        "+refs/heads/account-pool:refs/pool-monitor/public", timeout=100)
-    public = rev("refs/pool-monitor/public^{commit}")
-    base, fork, release, main = [rev(ref + "^{commit}") for ref in
-                                 (BASE, FORK, "refs/pool-monitor/release", "refs/pool-monitor/main")]
-    local = changed(base, fork)
-    released = changed(base, release)
-    pending = changed(release, main)
-    policy = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    state = json.dumps([policy, base, fork, tag, release, public,
-                        git("ls-tree", main, "--", *TRACKED).decode()])
-    marker = STATE / "observed.json"
-    force = sys.argv[1:] == ["--verify-current"]
-    if not force and marker.exists() and marker.read_text() == state and (STATE / "latest.md").exists():
-        return
-    patch = git("diff", "--binary", base, fork, "--", *TRACKED)
+        release = json.load(response)
+    tag = release["tag_name"]
+    if (release.get("draft") or release.get("prerelease")
+            or not re.fullmatch(r"desktop-v\d+\.\d+\.\d+", tag)):
+        raise ValueError("Некорректный стабильный релиз BB")
+    return tag
+
+
+def patch_between(left, right):
+    return git("diff", "--binary", "--no-ext-diff", left, right, "--", *PATHS)
+
+
+def candidate_tree(release, patch):
     with tempfile.TemporaryDirectory() as directory:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(directory) / "index"))
         git("read-tree", release, env=env)
-        result = subprocess.run(["git", "apply", "--cached", "--whitespace=nowarn"],
-                                cwd=ROOT, env=env, input=patch, capture_output=True) if patch else None
-        tree = git("write-tree", env=env).decode().strip() if not result or not result.returncode else None
-        main_check = None
-        if pending and patch:
-            git("read-tree", main, env=env)
-            main_check = subprocess.run(["git", "apply", "--cached", "--check", "--whitespace=nowarn"],
-                                        cwd=ROOT, env=env, input=patch, capture_output=True)
-    conflict = result.stderr.decode(errors="replace").strip() if result and result.returncode else ""
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    title = f"Account Pooler - план для {tag}"
-    version = tag.removeprefix("desktop-v")
-    drift = changed(public, fork)
-    lines = [f"# {title}", "", f"База форка `{base[:12]}`. Проверенный исходный релиз `{tag}` (`{release[:12]}`).",
-             f"Локальный форк `{fork[:12]}`. Основная ветка BB `{main[:12]}`.",
-             "", f"Файлов с изменениями в релизе относительно базы: {len(released)}.",
-             f"Файлов с дополнительными изменениями в основной ветке: {len(pending)}.",
-             "", f"Публичная ветка [account-pool]({PUBLIC}/tree/{public}) проверена на `{public[:12]}`.",
-             "", "## Действия", ""]
-    if release != base:
-        lines.append(f"1. Подготовить отдельную копию релиза `{tag}` и перенести локальные изменения")
-        lines.append("2. Проверить сборку и тесты плагина, выбор аккаунта в двух чатах, адрес выхода каждого прокси и отказ при обрыве связи")
-        lines.append("3. После приёмки записать точный SHA релиза в local/upstream-base и обновить local/account-pool")
-    else:
-        lines.append("База исходников форка соответствует последнему стабильному релизу.")
-    if drift:
-        lines += ["", "Перед переносом разобрать расхождения публичной и локальной версий.", ""] + [
-            f"- `{path}`" for path in drift]
-    else:
-        lines += ["", "Плагин и docs/configuration.md в публичной и локальной ветках совпадают."]
-    lines += ["", "## Приёмка перед выпуском", "",
-              "- Проверить выбор аккаунта в двух тредах, переход между провайдерами с выбором модели и ручное закрепление аккаунта",
-              "- В Advanced проверить последовательную ротацию и выбор по наименьшему известному недельному расходу среди доступных аккаунтов провайдера",
-              "- На ПК и телефоне проверить селектор в меню +, иконки провайдеров и графический флаг страны в селекторе и настройках",
-              "- Проверить редактирование сохранённого прокси с маскировкой секретов, тест соединения, страну и фактический IP выхода",
-              "- При обрыве до начала ответа проверить две повторные попытки через тот же прокси, отсутствие прямого соединения и отсутствие повтора после начала потока",
-              "", "## Подготовка публикации и установки", "",
-              "- Сохранить монорепозиторий, историю upstream, SDK, общий UI, инструменты сборки и lock-файл в публичной ветке account-pool",
-              "- Обновить README форка под принятый тег BB, сверить команды сборки и ссылки на плагин, руководство и лицензии",
-              "- Перенести только публичные правки поверх чистой истории, исключить local-maintenance, журналы, секреты, внутренние идентификаторы и .github/workflows",
-              f"- После приёмки подготовить GitHub Release с архивом `account-pool-bb-{version}.tar.gz` из `{POOL}/.bundled-runtime/`, указать совместимую версию BB, SHA-256 итогового файла и инструкции установки и отката",
-              "- До переключения сохранить исходный пакет для этой версии BB и проверить восстановление на тестовой установке",
-              "", "Публикация и переключение рабочей установки выполняются отдельно после приёмки."]
-    if pending:
-        lines.append("\nДо релиза проверить перечисленные изменения из main на пересечение с локальными доработками.")
-    if main_check is not None and main_check.returncode:
-        lines += ["", "Проверка переноса на main выявила конфликты.", "",
-                  "```text", main_check.stderr.decode(errors="replace").strip(), "```"]
-    lines += ["", "## Применимость локальных правок к релизу", "",
-              "Требуется ручной перенос.\n\n```text\n" + conflict + "\n```" if conflict
-              else "Git подтвердил применимость патча к исходникам релиза. Для подтверждения работоспособности нужны сборка и тесты."]
-    for name, files in (("Изменения в релизе", released), ("Изменения после релиза", pending),
-                        ("Изменения в тех же файлах, что и локальные правки", sorted(set(local) & set(released + pending)))):
-        if files:
-            lines += ["", "## " + name, ""] + [f"- `{path}`" for path in files]
-    lines += ["", f"[Релиз BB]({REPO}/releases/tag/{tag})", ""]
-    failed = False
-    if tree:
-        log = STATE / f"{stamp}-build.log"
-        previous = STATE / f"{release}-{tree}-{policy}.ok"
-        if force or not previous.exists():
+        if patch:
+            git("apply", "--cached", "--whitespace=nowarn", env=env, input=patch)
+        git("rm", "--cached", "-r", "--ignore-unmatch", "--",
+            "local-maintenance", ".Codex", ".claude", ".github/workflows", env=env)
+        return git("write-tree", env=env).decode().strip()
+
+
+def verify_candidate(tree, version, output, log):
+    recipe = (ROOT / "local-maintenance/verify-full-candidate.sh").read_text()
+    with log.open("wb") as report_file:
+        with subprocess.Popen(["git", "--no-pager", "-C", str(ROOT), "archive", tree],
+                              stdout=subprocess.PIPE, stderr=report_file) as archive:
             try:
-                passed = verify_candidate(tree, version, log)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                with log.open("a") as stream:
-                    stream.write(str(exc) + "\n")
-                passed = False
-            if passed:
-                save(previous, str(log))
-        else:
-            passed = True
-            log = Path(previous.read_text())
-        failed = not passed
-        lines += ["## Проверка кандидата", "", "Сборка, тесты и проверка распакованного архива для целевой версии BB прошли." if passed else
-                  "Проверка кандидата завершилась ошибкой. Подробности доступны в журнале.",
-                  "", f"[Журнал проверки]({log})", ""]
-    body = "\n".join(lines)
-    save(STATE / f"{stamp}.md", body)
-    save(STATE / "latest.md", body)
-    print(f"{title}. Изменённых файлов в релизе: {len(released)}, после релиза: {len(pending)}. План: {STATE / 'latest.md'}")
-    if failed:
-        raise SystemExit("Не пройдена проверка кандидата. Подробности сохранены в плане.")
-    save(marker, state)
+                result = subprocess.run([
+                    "docker", "run", "--rm", "-i", "--label", "io.bb.cleanup=temporary",
+                    "--cpus=2", "--memory=5g", "--pids-limit=512",
+                    "--mount", f"type=bind,src={output},dst=/output",
+                    "--env", f"BB_RELEASE_VERSION={version}", "--env", "CI=true",
+                    "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623",
+                    "timeout", "650", "bash", "-c", recipe,
+                ], stdin=archive.stdout, stdout=report_file, stderr=report_file, timeout=700)
+            finally:
+                archive.stdout.close()
+            if result.returncode or archive.wait(timeout=10):
+                raise ValueError("Сборка или проверки кандидата завершились ошибкой, см. журнал")
+    return json.loads((output / "build-result.json").read_text())
+
+
+def intact(record):
+    try:
+        artifact = Path(record["artifact"])
+        metadata = Path(record["metadata"])
+        saved = json.loads(metadata.read_text())
+        return (artifact == STATE / record["cacheKey"] / "bb-app.tar.gz"
+                and metadata == artifact.parent / "metadata.json"
+                and file_hash(artifact) == record["artifactSha256"]
+                and file_hash(metadata) == record["metadataSha256"]
+                and all(saved[key] == record[key] for key in
+                        ("cacheKey", "tree", "bbVersion", "upstreamCommit", "forkCommit", "policy", "artifactSha256")))
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def check():
+    accepted = json.loads((ROOT / "local-maintenance/accepted-runtime.json").read_text())
+    hashes = runtime_health(accepted)
+    base, fork = rev(BASE), rev(FORK)
+    if base != accepted["upstreamCommit"]:
+        raise ValueError("База форка отличается от принятого upstreamCommit")
+    tag = latest_release()
+    version = tag.removeprefix("desktop-v")
+    if tuple(map(int, version.split("."))) < tuple(map(int, accepted["bbVersion"].split("."))):
+        raise ValueError("Стабильный релиз старее принятой установки")
+    if version == accepted["bbVersion"] and not patch_between(accepted["forkCommit"], fork):
+        return report("healthy", "Принятый полный форк установлен, runtime совпадает, auto update выключен",
+                      bbVersion=version, upstreamCommit=base, forkCommit=fork,
+                      acceptedForkCommit=accepted["forkCommit"], runtimeSha256=hashes)
+    git("fetch", "--quiet", "--depth=1", "--no-tags", REPO,
+        f"+refs/tags/{tag}:refs/full-fork-monitor/release")
+    release = rev("refs/full-fork-monitor/release")
+    policy_hash = hashlib.sha256()
+    for path in (Path(__file__), ROOT / "local-maintenance/verify-full-candidate.sh"):
+        policy_hash.update(path.read_bytes())
+    policy = policy_hash.hexdigest()
+    identity = dict(bbVersion=version, upstreamCommit=release, forkCommit=fork, policy=policy)
+    try:
+        tree = candidate_tree(release, patch_between(base, fork))
+    except subprocess.CalledProcessError:
+        return report("blocked", "Конфликт переноса полного форка на стабильный релиз", **identity)
+    identity["tree"] = tree
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    identity["cacheKey"] = key
+    output = STATE / key
+    output.mkdir(exist_ok=True)
+    cache = output / "result.json"
+    log = output / "build.log"
+    if cache.exists():
+        record = json.loads(cache.read_text())
+        if record["status"] == "blocked":
+            return report("blocked", record["reason"], **identity, log=str(log))
+        if not intact(record):
+            return report("blocked", "Поврежден сохраненный артефакт кандидата", **identity, log=str(log))
+        return report("candidate_ready", "Кандидат проверен и сохранен, требуется ручная приёмка",
+                      **{k: v for k, v in record.items() if k not in ("status", "reason")})
+    save(cache, dict(status="blocked", reason="Предыдущая проверка была прервана", **identity))
+    try:
+        result = verify_candidate(tree, version, output, log)
+        checks = result["checks"]
+        if (result["pluginVersion"] != "0.1.5" or result["bbVersion"] != version
+                or not all(checks.get(name) is True for name in
+                           ("build", "typecheck", "tests", "artifactVerified", "fullBuild", "coreTests", "poolTests", "bootSmoke", "nativeDependencies", "brandingArtifacts"))
+                or checks.get("poolTestCount", 0) < 489
+                or set(result["runtimeSha256"]) != set(COMPONENTS)):
+            raise ValueError("Неполные результаты проверки кандидата")
+        artifact = output / "bb-app.tar.gz"
+        metadata = output / "metadata.json"
+        record = dict(**identity, artifact=str(artifact), artifactSha256=file_hash(artifact),
+                      pluginVersion=result["pluginVersion"], runtimeSha256=result["runtimeSha256"],
+                      checks=dict(checks, manualUi=False, manualProxy=False, manualFingerprint=False),
+                      log=str(log), builtAt=now())
+        save(metadata, dict(schemaVersion=1, **record, excludedDelta=list(EXCLUDED),
+                            exclusionReason="Локальные инструкции, обслуживание, приватные workflow и README форка не являются production кодом"))
+        record.update(metadata=str(metadata), metadataSha256=file_hash(metadata))
+        save(cache, dict(status="candidate_ready", **record))
+        return report("candidate_ready", "Полный автономный кандидат проверен, требуется ручная приёмка", **record)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else "Проверка кандидата не завершена, см. журнал"
+        save(cache, dict(status="blocked", reason=reason, **identity))
+        return report("blocked", reason, **identity, log=str(log))
+
+
+def main():
+    global STATE
+    common = Path(git("rev-parse", "--git-common-dir").decode().strip())
+    STATE = (common if common.is_absolute() else ROOT / common).resolve() / "full-fork-updates"
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"BB: blocked. Проверка уже выполняется. План: {STATE / 'latest.md'}")
+            return 1
+        try:
+            return check()
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, ValueError) else "Не удалось завершить проверку: " + type(exc).__name__
+            return report("blocked", reason)
 
 
 if __name__ == "__main__":
-    STATE.mkdir(exist_ok=True)
-    with (STATE / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            check()
-        except subprocess.CalledProcessError as exc:
-            sys.exit(exc.stderr.decode(errors="replace").strip() or str(exc))
+    sys.exit(main())
