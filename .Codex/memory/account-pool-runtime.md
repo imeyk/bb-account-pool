@@ -19,3 +19,7 @@
 Полная0.1.5 включает core/provider изменения: omitProviderClientBranding, передачу флага в native/ACP/model-list/maintenance и открытые Codex sessions. Самостоятельный плагин может обрабатывать запросы через свой пул и прокси, но не заменяет весь core delta. Raw значение bb.db/app_settings_values для omitProviderClientBranding сохранилось: true.
 
 Полная резервная копия runtime и online BB database до core restore: ~/.local/state/bb-account-pool/0.51.0/before-core-restore. База приватная, права600. Полные проверки pool выполняются с maxWorkers=2 отдельно от полной BB сборки. Первая параллельная попытка уперлась в worker-start timeout и массовые лимиты5s. Проверка запуска полного BB на временных данных прошла.
+
+Защита обновлений: BB autoUpdate выключен и перечитан. Старая auto_v4yplss1dqm запускалась успешно, но была только составителем плана: отслеживала plugin+docs, не блокировала official update и возвращала RC0 при конфликтах. Задача переделывается с сохранением ID/истории под полный fork и заблокированные результаты. Принятый runtime закреплен в local-maintenance/accepted-runtime.json, отдельный архив ~/.local/state/bb-full-fork/0.51.0/accepted-bb-app.tar.gz.
+
+Штатный updater не принимает локальный tarball, а при провале старта оставляет current на новой версии: автоматического rollback нет. Для дальнейших переключений нужны отдельная приемка, предыдущий пакет вместе с native dependencies вне app-versions, managed state и согласованная копия пользовательских данных. Откат бинарников не отменяет миграции БД.

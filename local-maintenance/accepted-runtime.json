@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "bbVersion": "0.51.0",
+  "upstreamCommit": "2f766f523f448b2e2167a5cf8370448e1ab93406",
+  "forkCommit": "255c381ab78aba4a80462055400e20019b19dc26",
+  "pluginVersion": "0.1.5",
+  "components": [
+    "server",
+    "host-daemon",
+    "app",
+    "dist"
+  ],
+  "runtimeSha256": {
+    "server": "b672b767cacbfeb33db1579eddbf607428e9dfef7e9a1bf9989042900c83478b",
+    "host-daemon": "195ead2a13a11e01c908b27ec7f0ce5c34af4ebbd797238b182b7cf70b860cdb",
+    "app": "cdd6063d36490871a2d37d313cbb7b9ee44a5134b16f24cc4ba7c358acb3b317",
+    "dist": "79021fd68f7c893044282399897e41865a9b45b7a880267b8c56b96fa5cb5535"
+  },
+  "acceptedAt": "2026-12-03T13:11:32.213583+05:00",
+  "artifact": "/home/bb/.local/state/bb-full-fork/0.51.0/accepted-bb-app.tar.gz",
+  "artifactSha256": "1a88163af41a9696f6f6bb50d19ffef2d1d459de777db35da189ff3be7b79341",
+  "checks": {
+    "poolTests": 489,
+    "bootSmoke": true,
+    "brandingEnabled": true,
+    "uiVerified": true,
+    "proxyVerified": true,
+    "measuredHeadersVerified": true
+  },
+  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/0.51.0/accepted-production-dependencies.tar.gz",
+  "dependenciesArtifactSha256": "55ccdb99a42e20e3c6ec32b6e8aab10ecbe96e6f8e2a3e2e8dba887625cc1d9b",
+  "managedStateBackup": "/home/bb/.local/state/bb-full-fork/0.51.0/bb-app-update.json",
+  "nodeAbi": "137",
+  "nodeVersion": "v24.22.1"
+}
