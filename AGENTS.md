@@ -59,3 +59,10 @@
 - End every agent-created issue and PR body with `> AGENT GENERATED`.
 - Ground debugging in observed state: logs, database queries, server APIs, or CLI output. For dev ports, data directories, entity IDs, and the local QA launcher, see [docs/debugging-and-qa.md](docs/debugging-and-qa.md).
 - Never tail the production bb connect gate (`bb-connect`) with `wrangler tail` or the dashboard's live logs. Attaching or detaching a tail resets its Durable Objects and drops every connected tunnel. Instead, query stored Workers Logs or the Cloudflare GraphQL Analytics API (`httpRequestsAdaptiveGroups`, `durableObjectsInvocationsAdaptiveGroups`), and reproduce with `wrangler tail --env staging` against `bb-connect-staging`.
+
+## Local Account Pooler maintenance
+
+- BB upgrades replace bundled Account Pooler files. Rebase or merge the fork onto the exact running release, build with its SDK, and pass plugin tests before installing
+- Resolve the live plugin path through `bb plugin list --json`; the CLI on PATH may belong to another BB version
+- Keep stock runtime and private account state backups outside the application tree. Do not automatically install a package built for an older BB release
+- Read `.Codex/memory/account-pool-runtime.md` before restoring the local installation

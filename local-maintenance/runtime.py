@@ -37,17 +37,27 @@ def verify(installed_fork):
         raise RuntimeError("Account Pooler did not load the requested version")
 
 
+def locate_runtime(fork):
+    package_meta = json.loads((fork / "dist/server.meta.json").read_text())
+    plugins = json.loads(bb("plugin", "list", "--json"))["plugins"]
+    plugin = next(p for p in plugins if p["id"] == "account-pool")
+    live = Path(plugin["rootDir"]).resolve(strict=True)
+    if plugin["source"] != "builtin:account-pool" or live.name != "account-pool":
+        raise RuntimeError("The active plugin is not the expected builtin")
+    live_meta = json.loads((live / "dist/server.meta.json").read_text())
+    if package_meta["builtWith"] != live_meta["builtWith"]:
+        raise RuntimeError("The package targets a different running BB or SDK version")
+    if package_meta["pluginId"] != "account-pool":
+        raise RuntimeError("The package has an unexpected plugin id")
+    return live_meta["builtWith"]["bbVersion"], live
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["install", "rollback"])
     args = parser.parse_args()
     fork = Path(__file__).resolve().parents[1] / "plugins/account-pool/.bundled-runtime"
-    version = json.loads((fork / "dist/server.meta.json").read_text())["builtWith"]["bbVersion"]
-    if bb("--version").strip() != version:
-        raise RuntimeError("The package targets a different BB version")
-    runtime = Path(shutil.which("bb")).resolve()
-    app = next(p for p in runtime.parents if p.name == "bb-app")
-    live = app / "server/dist/builtin-plugins/account-pool"
+    version, live = locate_runtime(fork)
     state = Path.home() / ".local/state/bb-account-pool" / version
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     backup = state / "stock"

@@ -105,3 +105,6 @@ provider-recordings/raw/
 
 .ci-health/
 .test-durations/
+
+/local-maintenance/__pycache__/
+/pool-051-*.log
