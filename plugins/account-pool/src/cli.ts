@@ -37,6 +37,10 @@ import type { PoolOperations } from "./operations.js";
 import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
 import type { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
+import {
+  requireAntigravityOAuthClient,
+  type AntigravityOAuthClient,
+} from "./antigravity-oauth-client.js";
 
 const DESCRIPTION = [
   "New automatic conversations prefer the lowest known weekly usage by default. Use bb pool rotation to show or change this choice.",
@@ -270,6 +274,10 @@ export function registerPoolCli(
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
   antigravityLogin?: AntigravityOAuthLogin,
+  antigravityClient?: {
+    configured: () => Promise<boolean>;
+    set: (client: AntigravityOAuthClient) => Promise<void>;
+  },
 ): void {
   function browserLogin(provider: "claude" | "antigravity") {
     if (provider === "claude") return login;
@@ -344,6 +352,59 @@ export function registerPoolCli(
         "Manage Claude, Codex and Antigravity accounts and inspect the Account Pooler hub",
       description: DESCRIPTION,
       commands: {
+        "antigravity-client": cliCommand({
+          summary:
+            "Show whether private Antigravity OAuth application settings are configured",
+          options: { json: JSON_OPTION },
+          run: async (input) => {
+            const configured = (await antigravityClient?.configured()) ?? false;
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ configured })
+                : `${configured ? "configured" : "not configured"}\n`,
+            };
+          },
+        }),
+        "antigravity-client set": cliCommand({
+          summary:
+            "Save private Antigravity OAuth application settings on this server",
+          description:
+            "Pipe JSON with clientId and clientSecret through --credentials-stdin. Values are stored as private plugin settings and never returned. Passing --credentials directly exposes values in process arguments and shell history.",
+          options: {
+            credentials: {
+              type: "string",
+              required: true,
+              stdin: true,
+              description: "Private OAuth client JSON. Use --credentials-stdin",
+            },
+            json: JSON_OPTION,
+          },
+          run: async (input) => {
+            if (!antigravityClient)
+              throw new Error(
+                "Antigravity client configuration is unavailable.",
+              );
+            let payload: unknown;
+            try {
+              payload = JSON.parse(String(input.options.credentials));
+            } catch {
+              throw new Error("Expected JSON with clientId and clientSecret.");
+            }
+            const client = requireAntigravityOAuthClient(payload);
+            await antigravityClient.set(client);
+            if (!(await antigravityClient.configured()))
+              throw new Error(
+                "Antigravity OAuth client settings were not saved.",
+              );
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ configured: true })
+                : "Antigravity OAuth client configured.\n",
+            };
+          },
+        }),
         "account add": cliCommand({
           summary:
             "Sign in to Claude, Codex or Antigravity, or add an Anthropic API key",

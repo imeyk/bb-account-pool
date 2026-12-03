@@ -6,6 +6,7 @@ import {
 import { modelFamily } from "./quota.js";
 import { modelFamilySchema, providerSchema } from "./contracts.js";
 import { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
+import { requireAntigravityOAuthClient } from "./antigravity-oauth-client.js";
 import { registerAntigravityGateway } from "./antigravity-gateway.js";
 import { registerUsageSource } from "./usage-source.js";
 import {
@@ -129,6 +130,29 @@ export function createAccountPoolPlugin(
     const storedConfig = z
       .record(z.string(), z.unknown())
       .parse((await bb.storage.kv.get("config")) ?? {});
+    const oauthClientSettings = bb.settings.define({
+      antigravityClientId: {
+        type: "string",
+        label: "Antigravity OAuth Client ID",
+        description:
+          "Private OAuth application configuration used by this server.",
+        secret: true,
+      },
+      antigravityClientSecret: {
+        type: "string",
+        label: "Antigravity OAuth Client Secret",
+        description:
+          "Private OAuth application configuration used by this server.",
+        secret: true,
+      },
+    });
+    const getAntigravityOAuthClient = async () => {
+      const settings = await oauthClientSettings.get();
+      return requireAntigravityOAuthClient({
+        clientId: settings.antigravityClientId,
+        clientSecret: settings.antigravityClientSecret,
+      });
+    };
     const hasRemovedSettings =
       "cacheMissDebug" in storedConfig || "cacheMissMinTokens" in storedConfig;
     delete storedConfig.cacheMissDebug;
@@ -267,6 +291,7 @@ export function createAccountPoolPlugin(
       antigravityRefreshUrl: options.antigravityTokenUrl,
       antigravityUsageUrl: options.antigravityUsageUrl,
       antigravityUpstreamBaseUrl: options.antigravityUpstreamBaseUrl,
+      getAntigravityOAuthClient,
       usageUrl: options.usageUrl,
       profileUrl: options.oauthProfileUrl,
       drainTimeoutMs: options.drainTimeoutMs,
@@ -362,6 +387,7 @@ export function createAccountPoolPlugin(
         operations.addCodexOAuth(authenticated, target),
     });
     const antigravityLogin = new AntigravityOAuthLogin({
+      getOAuthClient: getAntigravityOAuthClient,
       fetchForTarget: (target) => fetchForTarget("antigravity", target),
       forgetProxy,
       now,
@@ -453,6 +479,22 @@ export function createAccountPoolPlugin(
       codexLogin,
       config,
       antigravityLogin,
+      {
+        configured: async () => {
+          try {
+            await getAntigravityOAuthClient();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        set: async (client) => {
+          await oauthClientSettings.experimental_set({
+            antigravityClientId: client.clientId,
+            antigravityClientSecret: client.clientSecret,
+          });
+        },
+      },
     );
     bb.experimental_hooks.on("message.dispatch", async (context) => {
       const submission = context.experimental_submission;

@@ -22,6 +22,8 @@ See the [routing and CLI guide](plugins/account-pool/skills/account-pool/referen
 
 Install the native Antigravity CLI (`agy`) on each machine that runs the agent. Account Pooler routes the native agent through its gateway using the chosen Google account. An existing CloudCode project is required; AICode-only accounts and project onboarding are not supported.
 
+OAuth application parameters are configured privately on the server and are not bundled in the source. Save a private JSON file containing `clientId` and `clientSecret`, then pipe it to `bb pool antigravity-client set --credentials-stdin`. Check configuration with `bb pool antigravity-client --json`; it returns only whether the pair is configured. Both fields are stored as private plugin settings with file permissions 0600. Configure them before adding an account or refreshing its token.
+
 Settings show remaining quota in a compact table for Gemini and Claude/GPT, each with five-hour and weekly windows. Reset times appear in percentage tooltips and account details. The chat account picker shows consumed percentages for the same windows. Missing quota data remains unknown. Quotas refresh automatically or through `bb pool account refresh <id>`.
 
 ## Run from source

@@ -12,9 +12,12 @@ import {
 } from "./provider-adapter.js";
 import { retryAfterMilliseconds } from "./quota.js";
 import {
+  antigravityOAuthClientRequiredMessage,
+  loadAntigravityOAuthClient,
+  type AntigravityOAuthClient,
+} from "./antigravity-oauth-client.js";
+import {
   ANTIGRAVITY_BASE_URL,
-  ANTIGRAVITY_CLIENT_ID,
-  ANTIGRAVITY_CLIENT_SECRET,
   ANTIGRAVITY_GENERATE_PATH,
   ANTIGRAVITY_MODELS_PATH,
   ANTIGRAVITY_QUOTA_PATH,
@@ -148,6 +151,7 @@ export function antigravityQuotaFromUsage(
 
 export function createAntigravityAdapter(
   options: {
+    getOAuthClient?: () => Promise<AntigravityOAuthClient>;
     refreshUrl?: string;
     usageUrl?: string;
     upstreamBaseUrl?: string;
@@ -260,6 +264,14 @@ export function createAntigravityAdapter(
         throw new OAuthRefreshError("Antigravity requires OAuth credentials.");
       const secret = oauthSecretDueForRefresh(context);
       if (secret === null) return { secret: context.secret, refreshed: false };
+      const oauthClient = await loadAntigravityOAuthClient(
+        options.getOAuthClient,
+      ).catch(() => {
+        throw new TransientOAuthRefreshError(
+          antigravityOAuthClientRequiredMessage,
+          0,
+        );
+      });
       let text: string;
       try {
         text = await antigravityDeadline(async (signal) => {
@@ -275,8 +287,8 @@ export function createAntigravityAdapter(
               body: new URLSearchParams({
                 grant_type: "refresh_token",
                 refresh_token: secret.refreshToken,
-                client_id: ANTIGRAVITY_CLIENT_ID,
-                client_secret: ANTIGRAVITY_CLIENT_SECRET,
+                client_id: oauthClient.clientId,
+                client_secret: oauthClient.clientSecret,
               }).toString(),
               signal,
             },

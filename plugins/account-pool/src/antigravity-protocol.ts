@@ -1,8 +1,5 @@
 import { z } from "zod";
 
-export const ANTIGRAVITY_CLIENT_ID =
-  "REMOVED_USE_PRIVATE_CLIENTID_SETTING";
-export const ANTIGRAVITY_CLIENT_SECRET = "REMOVED_USE_PRIVATE_CLIENTSECRET_SETTING";
 export const ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
 export const ANTIGRAVITY_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const ANTIGRAVITY_REDIRECT_URI = "http://localhost:51121/oauth-callback";

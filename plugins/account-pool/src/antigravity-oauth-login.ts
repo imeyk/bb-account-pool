@@ -6,9 +6,11 @@ import {
   type LoginTarget,
 } from "./contracts.js";
 import {
+  loadAntigravityOAuthClient,
+  type AntigravityOAuthClient,
+} from "./antigravity-oauth-client.js";
+import {
   ANTIGRAVITY_BASE_URL,
-  ANTIGRAVITY_CLIENT_ID,
-  ANTIGRAVITY_CLIENT_SECRET,
   ANTIGRAVITY_REDIRECT_URI,
   ANTIGRAVITY_TOKEN_URL,
   antigravityHeaders,
@@ -49,6 +51,7 @@ export interface AntigravityOAuthAccount {
 
 export interface AntigravityOAuthLoginOptions {
   now?: () => number;
+  getOAuthClient?: () => Promise<AntigravityOAuthClient>;
   fetchForTarget: (target: LoginTarget) => Promise<typeof fetch>;
   forgetProxy?: (proxy: string) => void;
   saveLogin: (
@@ -69,6 +72,7 @@ interface Session {
   createdAt: number;
   target: LoginTarget;
   fetch: typeof fetch;
+  oauthClient: AntigravityOAuthClient;
 }
 
 export class AntigravityOAuthLogin {
@@ -84,6 +88,9 @@ export class AntigravityOAuthLogin {
     target: LoginTarget,
   ): Promise<{ sessionId: string; authorizeUrl: string }> {
     const validated = loginTargetSchema.parse(target);
+    const oauthClient = await loadAntigravityOAuthClient(
+      this.options.getOAuthClient,
+    );
     const fetcher = await this.options.fetchForTarget(validated);
     this.dispose();
     const session: Session = {
@@ -93,6 +100,7 @@ export class AntigravityOAuthLogin {
       createdAt: this.now(),
       target: validated,
       fetch: fetcher,
+      oauthClient,
     };
     this.session = session;
     this.timer = setTimeout(() => this.dispose(), TTL);
@@ -102,7 +110,7 @@ export class AntigravityOAuthLogin {
         "https://accounts.google.com/o/oauth2/v2/auth",
     );
     url.search = new URLSearchParams({
-      client_id: ANTIGRAVITY_CLIENT_ID,
+      client_id: session.oauthClient.clientId,
       redirect_uri: ANTIGRAVITY_REDIRECT_URI,
       response_type: "code",
       access_type: "offline",
@@ -170,8 +178,8 @@ export class AntigravityOAuthLogin {
               code,
               code_verifier: session.verifier,
               redirect_uri: ANTIGRAVITY_REDIRECT_URI,
-              client_id: ANTIGRAVITY_CLIENT_ID,
-              client_secret: ANTIGRAVITY_CLIENT_SECRET,
+              client_id: session.oauthClient.clientId,
+              client_secret: session.oauthClient.clientSecret,
             }).toString(),
           },
           "token exchange",

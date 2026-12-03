@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountSchema, type LoginTarget } from "./contracts.js";
-import { AntigravityOAuthLogin } from "./antigravity-oauth-login.js";
+import {
+  AntigravityOAuthLogin,
+  type AntigravityOAuthLoginOptions,
+} from "./antigravity-oauth-login.js";
+
+const oauthClient = {
+  clientId: "synthetic-client-id",
+  clientSecret: "synthetic-client-secret",
+};
 
 const target: LoginTarget = {
   kind: "add",
@@ -31,6 +39,9 @@ function setup(
     cloudaicompanionProject: { id: "actual-project" },
     paidTier: { id: "paid" },
   },
+  clientOptions: Pick<AntigravityOAuthLoginOptions, "getOAuthClient"> = {
+    getOAuthClient: async () => oauthClient,
+  },
 ) {
   let time = 1000;
   const fetcher = vi.fn<typeof fetch>(async (url) => {
@@ -52,6 +63,7 @@ function setup(
   const forgetProxy = vi.fn();
   const onProjectDiscoveryFailure = vi.fn(async (_response: unknown) => {});
   const login = new AntigravityOAuthLogin({
+    ...clientOptions,
     now: () => time,
     fetchForTarget,
     saveLogin,
@@ -84,6 +96,9 @@ describe("Independent Google PKCE login", () => {
   it("uses the account-bound fetch for every request and only hands tokens to saveLogin", async () => {
     const test = setup();
     const start = await test.login.start(target);
+    const authorize = new URL(start.authorizeUrl);
+    expect(authorize.searchParams.get("client_id")).toBe(oauthClient.clientId);
+    expect(start.authorizeUrl).not.toContain(oauthClient.clientSecret);
     expect(test.fetcher).not.toHaveBeenCalled();
     expect(test.fetchForTarget).toHaveBeenCalledWith(target);
     expect(
@@ -96,6 +111,8 @@ describe("Independent Google PKCE login", () => {
     const init = test.fetcher.mock.calls[0]![1];
     const form = new URLSearchParams(String(init?.body));
     expect(form.get("grant_type")).toBe("authorization_code");
+    expect(form.get("client_id")).toBe(oauthClient.clientId);
+    expect(form.get("client_secret")).toBe(oauthClient.clientSecret);
     expect(
       createHash("sha256")
         .update(form.get("code_verifier")!)
@@ -121,6 +138,45 @@ describe("Independent Google PKCE login", () => {
       }),
     ).rejects.toThrow("not found");
   });
+
+  it("uses the client captured at startup after the configuration changes", async () => {
+    const configured = { ...oauthClient };
+    const getOAuthClient = vi.fn(async () => configured);
+    const test = setup(undefined, { getOAuthClient });
+    const start = await test.login.start(target);
+    configured.clientId = "rotated-client-id";
+    configured.clientSecret = "rotated-client-secret";
+    await test.login.complete({
+      sessionId: start.sessionId,
+      pasted: callback(start.authorizeUrl),
+    });
+    const form = new URLSearchParams(
+      String(test.fetcher.mock.calls[0]![1]?.body),
+    );
+    expect(form.get("client_id")).toBe(oauthClient.clientId);
+    expect(form.get("client_secret")).toBe(oauthClient.clientSecret);
+    expect(getOAuthClient).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<Pick<AntigravityOAuthLoginOptions, "getOAuthClient">>([
+    {},
+    { getOAuthClient: async () => ({ ...oauthClient, clientSecret: " " }) },
+    {
+      getOAuthClient: async () => {
+        throw new Error(oauthClient.clientSecret);
+      },
+    },
+  ])(
+    "rejects unavailable OAuth configuration before obtaining the account-bound fetch",
+    async (clientOptions) => {
+      const test = setup(undefined, clientOptions);
+      await expect(test.login.start(target)).rejects.toThrow(
+        "Antigravity OAuth client is not configured. Run bb pool antigravity-client set --credentials-stdin.",
+      );
+      expect(test.fetchForTarget).not.toHaveBeenCalled();
+      expect(test.fetcher).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     "code-only",

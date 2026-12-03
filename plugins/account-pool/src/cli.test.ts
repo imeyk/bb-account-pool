@@ -48,6 +48,41 @@ it("adds and reauthenticates Antigravity through the provider-aware CLI", async 
     })(host.bb);
     const { runCli } = host.harness.behavior;
     const add = ["account", "add", "--provider", "antigravity", "--login"];
+    expect(
+      JSON.parse((await runCli(["antigravity-client", "--json"])).stdout),
+    ).toEqual({ configured: false });
+    const missingClient = await runCli(add);
+    expect(missingClient.exitCode).toBe(1);
+    expect(missingClient.stderr).toContain(
+      "antigravity-client set --credentials-stdin",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const invalidClient = await runCli([
+      "antigravity-client",
+      "set",
+      "--credentials",
+      '{"clientSecret":"invalid-fixture',
+    ]);
+    expect(invalidClient.exitCode).toBe(1);
+    expect(invalidClient.stderr).not.toContain("invalid-fixture");
+    const configured = await runCli([
+      "antigravity-client",
+      "set",
+      "--credentials",
+      JSON.stringify({
+        clientId: "fixture-client",
+        clientSecret: "fixture-client-secret",
+      }),
+      "--json",
+    ]);
+    expect(configured.exitCode).toBe(0);
+    expect(JSON.parse(configured.stdout)).toEqual({ configured: true });
+    expect(configured.stdout + configured.stderr).not.toContain(
+      "fixture-client",
+    );
+    expect(
+      JSON.parse((await runCli(["antigravity-client", "--json"])).stdout),
+    ).toEqual({ configured: true });
     const startText = await runCli(add);
     expect(startText.exitCode).toBe(0);
     expect(startText.stdout).toMatch(
@@ -62,6 +97,7 @@ it("adds and reauthenticates Antigravity through the provider-aware CLI", async 
         JSON.parse(result.stdout).login,
       );
       const authorize = new URL(authorizeUrl);
+      expect(authorize.searchParams.get("client_id")).toBe("fixture-client");
       const redirect = new URL(authorize.searchParams.get("redirect_uri")!);
       redirect.searchParams.set("code", "fixture-code");
       redirect.searchParams.set("state", authorize.searchParams.get("state")!);

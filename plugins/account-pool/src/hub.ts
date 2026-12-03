@@ -20,6 +20,7 @@ import {
 } from "./contracts.js";
 import { createClaudeAdapter } from "./claude-adapter.js";
 import { createAntigravityAdapter } from "./antigravity-adapter.js";
+import type { AntigravityOAuthClient } from "./antigravity-oauth-client.js";
 import {
   createCodexAdapter,
   DEFAULT_CODEX_REFRESH_URL,
@@ -1823,6 +1824,7 @@ export function createHub(options: {
   antigravityRefreshUrl?: string;
   antigravityUsageUrl?: string;
   antigravityUpstreamBaseUrl?: string;
+  getAntigravityOAuthClient?: () => Promise<AntigravityOAuthClient>;
   usageUrl?: string;
   profileUrl?: string;
   drainTimeoutMs?: number;
@@ -1841,6 +1843,7 @@ export function createHub(options: {
         refreshUrl: options.antigravityRefreshUrl,
         usageUrl: options.antigravityUsageUrl,
         upstreamBaseUrl: options.antigravityUpstreamBaseUrl,
+        getOAuthClient: options.getAntigravityOAuthClient,
       }),
     ],
     [

@@ -48,6 +48,13 @@ const secret = {
 };
 const settings = accountPoolConfigSchema.parse({});
 const adapter = createAntigravityAdapter();
+const oauthClient = {
+  clientId: "synthetic-client-id",
+  clientSecret: "synthetic-client-secret",
+};
+const refreshAdapter = createAntigravityAdapter({
+  getOAuthClient: async () => oauthClient,
+});
 const encode = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value));
 const cleanups: Array<() => Promise<void>> = [];
@@ -517,7 +524,10 @@ describe("Antigravity OAuth and quotas", () => {
         realTimeout(callback, 10)) as typeof setTimeout);
     try {
       const hanging: typeof fetch = async () => new Promise<Response>(() => {});
-      const refresh = adapter.refreshSecret({ ...context, fetch: hanging });
+      const refresh = refreshAdapter.refreshSecret({
+        ...context,
+        fetch: hanging,
+      });
       const rejected = expect(refresh).rejects.toBeInstanceOf(
         TransientOAuthRefreshError,
       );
@@ -536,7 +546,7 @@ describe("Antigravity OAuth and quotas", () => {
   it("rejects oversized and hanging token response bodies", async () => {
     const context = await stores();
     await expect(
-      adapter.refreshSecret({
+      refreshAdapter.refreshSecret({
         ...context,
         fetch: async () => new Response("x".repeat(1_048_577)),
       }),
@@ -548,7 +558,7 @@ describe("Antigravity OAuth and quotas", () => {
         realTimeout(callback, 10)) as typeof setTimeout);
     try {
       const cancelled = vi.fn();
-      const pending = adapter.refreshSecret({
+      const pending = refreshAdapter.refreshSecret({
         ...context,
         fetch: async () =>
           new Response(new ReadableStream({ cancel: cancelled })),
@@ -568,16 +578,20 @@ describe("Antigravity OAuth and quotas", () => {
       expect(init?.headers).toMatchObject({
         "content-type": "application/x-www-form-urlencoded",
       });
-      expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe(
-        secret.refreshToken,
-      );
+      const form = new URLSearchParams(String(init?.body));
+      expect(form.get("refresh_token")).toBe(secret.refreshToken);
+      expect(form.get("client_id")).toBe(oauthClient.clientId);
+      expect(form.get("client_secret")).toBe(oauthClient.clientSecret);
       return Response.json({
         access_token: "new-access",
         refresh_token: "new-refresh",
         expires_in: 3600,
       });
     });
-    const result = await adapter.refreshSecret({ ...context, fetch: fetcher });
+    const result = await refreshAdapter.refreshSecret({
+      ...context,
+      fetch: fetcher,
+    });
     expect(result).toEqual({
       refreshed: true,
       secret: {
@@ -592,11 +606,59 @@ describe("Antigravity OAuth and quotas", () => {
     );
   });
 
+  it.each([
+    ["missing", adapter],
+    [
+      "invalid",
+      createAntigravityAdapter({
+        getOAuthClient: async () => ({ ...oauthClient, clientId: "" }),
+      }),
+    ],
+    [
+      "rejected",
+      createAntigravityAdapter({
+        getOAuthClient: async () => {
+          throw new Error(oauthClient.clientSecret);
+        },
+      }),
+    ],
+  ] as const)(
+    "treats %s OAuth configuration as a transient refresh failure",
+    async (_configuration, adapter) => {
+      const context = await stores();
+      const fetcher = vi.fn<typeof fetch>();
+      const pending = adapter.refreshSecret({ ...context, fetch: fetcher });
+      await expect(pending).rejects.toBeInstanceOf(TransientOAuthRefreshError);
+      await expect(pending).rejects.toThrow(
+        "Antigravity OAuth client is not configured. Run bb pool antigravity-client set --credentials-stdin.",
+      );
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await context.accounts.readSecret(context.account.id)).toEqual(
+        secret,
+      );
+    },
+  );
+
+  it("does not require OAuth configuration when the access token is still fresh", async () => {
+    const context = await stores();
+    const freshSecret = { ...secret, expiresAt: context.now() + 3_600_000 };
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(
+      adapter.refreshSecret({
+        ...context,
+        secret: freshSecret,
+        forceRefresh: false,
+        fetch: fetcher,
+      }),
+    ).resolves.toEqual({ refreshed: false, secret: freshSecret });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it.each([400, 401, 429, 500])(
     "classifies refresh failure %s without exposing bodies",
     async (status) => {
       const context = await stores();
-      const pending = adapter.refreshSecret({
+      const pending = refreshAdapter.refreshSecret({
         ...context,
         fetch: async () =>
           new Response("secret upstream body", {
@@ -617,13 +679,13 @@ describe("Antigravity OAuth and quotas", () => {
   it("rejects malformed refresh success and transport errors as transient", async () => {
     const context = await stores();
     await expect(
-      adapter.refreshSecret({
+      refreshAdapter.refreshSecret({
         ...context,
         fetch: async () => Response.json({ access_token: "leak" }),
       }),
     ).rejects.toBeInstanceOf(TransientOAuthRefreshError);
     await expect(
-      adapter.refreshSecret({
+      refreshAdapter.refreshSecret({
         ...context,
         fetch: async () => {
           throw new Error("private-proxy-url");

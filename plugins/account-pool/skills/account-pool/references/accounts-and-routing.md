@@ -76,6 +76,22 @@ for authorization. The Claude code stays out of process arguments, and either
 browser may be on a different machine from the bb server. The plugin settings
 page offers the same flows as **Sign in to Claude** and **Sign in to Codex**.
 
+Antigravity requires private OAuth application settings on the BB server.
+Create a private JSON file with `clientId` and `clientSecret`, then run:
+
+```sh
+bb pool antigravity-client set --credentials-stdin < /secure/path/antigravity-oauth-client.json
+bb pool antigravity-client --json
+```
+
+The status command returns only `configured`. Both settings are secret fields
+stored in 0600 files, outside the database, frontend and published source.
+They can also be updated through the SDK plugin-settings API using
+`antigravityClientId` and `antigravityClientSecret`. No real values are bundled.
+Missing settings prevent sign-in and token refresh; existing account secrets
+are preserved. Update both settings as a pair and do not pass real values in
+command arguments or chat. CLI writes take effect without reloading the plugin.
+
 Antigravity opens an independent Google PKCE login. In settings, choose
 **Войти в Antigravity**. After Google redirects, copy the full URL from the
 address bar, even if localhost displays a connection error. Paste it into the
