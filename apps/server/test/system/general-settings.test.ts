@@ -288,12 +288,13 @@ it("preserves telemetry opt-out when older clients update other settings", async
 });
 
 it.each([
-  "confirmThreadArchive",
-  "confirmDesktopQuit",
-  "summarizeShellCommands",
+  ["confirmThreadArchive", true],
+  ["confirmDesktopQuit", true],
+  ["summarizeShellCommands", true],
+  ["omitProviderClientBranding", false],
 ] as const)(
-  "persists %s opt-out and preserves it for older clients",
-  async (key) => {
+  "persists %s and preserves it for older clients",
+  async (key, initial) => {
     await withTestHarness(async (harness) => {
       const put = (settings: object) =>
         harness.app.request("/api/v1/settings/general", {
@@ -301,25 +302,25 @@ it.each([
           headers: { "content-type": "application/json" },
           body: JSON.stringify(settings),
         });
-      expect(getAppSettings(harness.db)[key]).toBe(true);
-      expect((await put({ ...defaultAppSettings, [key]: false })).status).toBe(
-        200,
-      );
-      expect(getAppSettings(harness.db)[key]).toBe(false);
+      expect(getAppSettings(harness.db)[key]).toBe(initial);
+      expect(
+        (await put({ ...defaultAppSettings, [key]: !initial })).status,
+      ).toBe(200);
+      expect(getAppSettings(harness.db)[key]).toBe(!initial);
       const { [key]: omitted, ...legacy } = defaultAppSettings;
-      expect(omitted).toBe(true);
+      expect(omitted).toBe(initial);
       expect((await put({ ...legacy, showKeyboardHints: false })).status).toBe(
         200,
       );
       const config = systemConfigResponseSchema.parse(
         await readJson(await harness.app.request("/api/v1/system/config")),
       );
-      expect(config.generalSettings[key]).toBe(false);
+      expect(config.generalSettings[key]).toBe(!initial);
       expect(config.generalSettings.showKeyboardHints).toBe(false);
-      expect((await put({ ...defaultAppSettings, [key]: true })).status).toBe(
-        200,
-      );
-      expect(getAppSettings(harness.db)[key]).toBe(true);
+      expect(
+        (await put({ ...defaultAppSettings, [key]: initial })).status,
+      ).toBe(200);
+      expect(getAppSettings(harness.db)[key]).toBe(initial);
     });
   },
 );

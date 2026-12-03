@@ -336,6 +336,7 @@ describe("Codex credential health and usage", () => {
   });
 
   it("fetches usage with the ChatGPT token and retries once through a Cloudflare challenge", async () => {
+    vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", "1");
     const accessToken = createAccessToken({
       accountId: "account-123",
       email: "codex@example.com",
@@ -395,6 +396,8 @@ describe("Codex credential health and usage", () => {
     expect(retryUrl).toBe("https://chatgpt.com/backend-api/wham/usage");
     expect(new Headers(firstInit?.headers).get("cookie")).toBeNull();
     const retryHeaders = new Headers(retryInit?.headers);
+    expect(retryHeaders.get("originator")).toBeNull();
+    expect(retryHeaders.get("user-agent")).toBeNull();
     expect(retryHeaders.get("cookie")).toBe("__cf_bm=cloudflare-cookie");
     expect(retryHeaders.get("authorization")).toBe(`Bearer ${accessToken}`);
     expect(retryHeaders.get("chatgpt-account-id")).toBe("account-123");

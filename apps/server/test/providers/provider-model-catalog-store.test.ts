@@ -1,4 +1,9 @@
-import { getStoredProviderModelCatalog, updateHost } from "@bb/db";
+import {
+  getAppSettings,
+  getStoredProviderModelCatalog,
+  setAppSettings,
+  updateHost,
+} from "@bb/db";
 import type { JsonValue, ProviderFork } from "@bb/domain";
 import type { HostDaemonOnlineRpcRequestMessage } from "@bb/host-daemon-contract";
 import { createDeferredPromise } from "@bb/test-helpers";
@@ -535,6 +540,28 @@ describe("provider model catalog store", () => {
       });
       expect(modelIds(response)).toEqual([]);
       expect(host.listRequests()).toHaveLength(2);
+    });
+  });
+
+  it("refreshes discovery under the saved client branding policy", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-catalog-branding" });
+      await host.read("codex");
+      setAppSettings(harness.db, {
+        ...getAppSettings(harness.db),
+        omitProviderClientBranding: true,
+      });
+      await host.read("codex");
+      const policies = host.listRequests("codex").map(({ bridgeLaunch }) => ({
+        option: bridgeLaunch.providerOptions.omitProviderClientBranding,
+        passthrough: bridgeLaunch.envPassthrough.includes(
+          "BB_OMIT_PROVIDER_CLIENT_NAME",
+        ),
+      }));
+      expect(policies).toEqual([
+        { option: undefined, passthrough: false },
+        { option: true, passthrough: true },
+      ]);
     });
   });
 

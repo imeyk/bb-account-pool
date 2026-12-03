@@ -1,6 +1,6 @@
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createProviderForId } from "./provider-registry.js";
 import type { AgentRuntimeBridgeLaunch } from "./types.js";
 
@@ -122,6 +122,33 @@ describe("provider registry", () => {
       "/Applications/bb.app/Contents/MacOS/bb",
     );
     expect(provider.process.env).toEqual(bridgeNodeEnv);
+  });
+
+  it("delivers client branding to option-bearing requests and cold maintenance workers", () => {
+    vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", "1");
+    try {
+      const provider = createProviderForId("codex", {
+        bridgeLaunch: {
+          ...PI_BRIDGE_LAUNCH,
+          providerOptions: { omitProviderClientBranding: true },
+          envPassthrough: ["BB_OMIT_PROVIDER_CLIENT_NAME"],
+        },
+      });
+      expect(provider.process.env?.BB_OMIT_PROVIDER_CLIENT_NAME).toBe("1");
+      expect(
+        provider.buildCommandPlan({ type: "provider/health" }),
+      ).toMatchObject({
+        params: { providerOptions: { omitProviderClientBranding: true } },
+      });
+      const ordinary = createProviderForId("codex", {
+        bridgeLaunch: PI_BRIDGE_LAUNCH,
+      });
+      expect(
+        ordinary.process.env?.BB_OMIT_PROVIDER_CLIENT_NAME,
+      ).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("creates pi provider with expected process config", () => {

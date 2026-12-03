@@ -323,6 +323,9 @@ export function registerSystemRoutes(
         : undefined;
     const updatedSettings = appSettingsSchema.parse({
       ...settings,
+      omitProviderClientBranding:
+        settings.omitProviderClientBranding ??
+        current.omitProviderClientBranding,
       idleProviderSessionTimeoutMinutes:
         settings.idleProviderSessionTimeoutMinutes === undefined
           ? current.idleProviderSessionTimeoutMinutes

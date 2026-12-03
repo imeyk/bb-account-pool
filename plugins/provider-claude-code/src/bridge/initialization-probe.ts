@@ -6,6 +6,7 @@ import {
   type SDKControlInitializeResponse,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeSdkEnv } from "./client-metadata.js";
 import { strictMcpConfigUnlessManaged } from "./managed-mcp-config.js";
 import { translateMissingClaudeCliCatalogError } from "./missing-cli-error.js";
 import { resolveClaudeCodeExecutable } from "./session-options.js";
@@ -44,7 +45,7 @@ async function withInitializedClaude<T>(
       prompt: promptWithoutMessages(promptEnd.signal),
       options: {
         cwd: args.cwd,
-        env: args.env,
+        env: claudeSdkEnv(args.env),
         persistSession: false,
         settingSources: ["user", "project", "local"],
         ...strictMcpConfig,

@@ -30,6 +30,7 @@ export const codexAiCompleteInputSchema = z
     model: z.string().min(1),
     prompt: z.string().min(1),
     timeoutMs: z.number().int().positive(),
+    omitProviderClientBranding: z.boolean().optional(),
   })
   .strict();
 export type CodexAiCompleteInput = z.infer<typeof codexAiCompleteInputSchema>;
@@ -42,6 +43,7 @@ export const codexAiTranscribeInputSchema = z
     filename: z.string().min(1),
     hint: z.string().nullable(),
     timeoutMs: z.number().int().positive(),
+    omitProviderClientBranding: z.boolean().optional(),
   })
   .strict();
 export type CodexAiTranscribeInput = z.infer<

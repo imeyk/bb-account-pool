@@ -21,16 +21,16 @@ const RETRY_WITH_NEXT_MODEL: ReadonlySet<CodexAiFailureCode> = new Set([
 export function registerCodexAiService(bb: BbPluginApi): void {
   const host = bb.hosts.experimental_client({ contract: codexAiHostContract });
 
-  async function primaryHostId(): Promise<string | null> {
-    return (await bb.sdk.system.config()).primaryHostId;
-  }
-
-  async function requirePrimaryHostId(): Promise<string> {
-    const hostId = await primaryHostId();
+  async function requirePrimaryHost() {
+    const { primaryHostId: hostId, generalSettings } =
+      await bb.sdk.system.config();
     if (hostId === null) {
       throw new Error("No primary machine is connected");
     }
-    return hostId;
+    return {
+      hostId,
+      omitProviderClientBranding: generalSettings.omitProviderClientBranding,
+    };
   }
 
   function textOrThrow(result: CodexAiTextResult): string {
@@ -42,12 +42,19 @@ export function registerCodexAiService(bb: BbPluginApi): void {
     id: "codex",
     displayName: "Codex",
     async complete(prompt, { signal }) {
-      const hostId = await requirePrimaryHostId();
+      const { hostId, omitProviderClientBranding } = await requirePrimaryHost();
       let last: CodexAiTextResult | null = null;
       for (const model of CODEX_TEXT_MODELS) {
         last = await host.call(
           "codex.ai.complete",
-          { model, prompt, timeoutMs: COMPLETE_TIMEOUT_MS },
+          {
+            model,
+            prompt,
+            timeoutMs: COMPLETE_TIMEOUT_MS,
+            ...(omitProviderClientBranding
+              ? { omitProviderClientBranding }
+              : {}),
+          },
           {
             hostId,
             signal,
@@ -66,7 +73,7 @@ export function registerCodexAiService(bb: BbPluginApi): void {
           `Recordings over ${TRANSCRIBE_MAX_BYTES / (1024 * 1024)} MB are too large to transcribe`,
         );
       }
-      const hostId = await requirePrimaryHostId();
+      const { hostId, omitProviderClientBranding } = await requirePrimaryHost();
       return textOrThrow(
         await host.call(
           "codex.ai.transcribe",
@@ -79,6 +86,9 @@ export function registerCodexAiService(bb: BbPluginApi): void {
             filename: audio.name || "voice-input",
             hint,
             timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+            ...(omitProviderClientBranding
+              ? { omitProviderClientBranding }
+              : {}),
           },
           {
             hostId,
@@ -89,7 +99,7 @@ export function registerCodexAiService(bb: BbPluginApi): void {
       );
     },
     async status(): Promise<PluginAiServiceStatus> {
-      const hostId = await primaryHostId();
+      const { primaryHostId: hostId } = await bb.sdk.system.config();
       if (hostId === null) {
         return { ready: false, message: "No primary machine is connected" };
       }

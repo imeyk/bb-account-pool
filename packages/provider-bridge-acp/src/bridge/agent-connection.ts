@@ -380,7 +380,9 @@ export async function requestAcpInitialize(
     method: "initialize",
     params: {
       protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
-      clientInfo: { name: "bb", version: "1.0.0" },
+      ...(process.env.BB_OMIT_PROVIDER_CLIENT_NAME === "1"
+        ? {}
+        : { clientInfo: { name: "bb", version: "1.0.0" } }),
       clientCapabilities: acpClientCapabilities(fsAccess, elicitation),
     },
     resultSchema: z.unknown(),

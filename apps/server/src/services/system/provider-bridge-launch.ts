@@ -1,10 +1,13 @@
+import { getAppSettings } from "@bb/db";
 import { type HostDaemonBridgeLaunch } from "@bb/host-daemon-contract";
 import { ApiError } from "../../errors.js";
 import type { ProviderRegistration } from "../providers/provider-registry.js";
 import type { AppDeps } from "../../types.js";
 
+export const OMIT_PROVIDER_CLIENT_NAME_ENV = "BB_OMIT_PROVIDER_CLIENT_NAME";
+
 export function resolveBridgeLaunchForProviderId(
-  deps: Pick<AppDeps, "providerRegistry" | "pluginHostArtifacts">,
+  deps: Pick<AppDeps, "db" | "providerRegistry" | "pluginHostArtifacts">,
   providerId: string,
 ): HostDaemonBridgeLaunch | null {
   const registration = deps.providerRegistry.get(providerId);
@@ -26,11 +29,18 @@ export function resolveBridgeLaunchForProviderId(
     permissionModes,
   } = registration.info.capabilities;
   const fork = registration.serverCapabilities.fork;
+  const { omitProviderClientBranding } = getAppSettings(deps.db);
   return {
     pluginId,
     source,
-    providerOptions: { ...registration.bridgeOptions },
-    envPassthrough: [...registration.envPassthrough],
+    providerOptions: {
+      ...registration.bridgeOptions,
+      ...(omitProviderClientBranding ? { omitProviderClientBranding } : {}),
+    },
+    envPassthrough: [
+      ...registration.envPassthrough,
+      ...(omitProviderClientBranding ? [OMIT_PROVIDER_CLIENT_NAME_ENV] : []),
+    ],
     capabilities: {
       providerInstallation: registration.info.maintenance.installation,
       supportsServiceTier,
@@ -43,7 +53,7 @@ export function resolveBridgeLaunchForProviderId(
 }
 
 export function requireBridgeLaunchForProviderId(
-  deps: Pick<AppDeps, "providerRegistry" | "pluginHostArtifacts">,
+  deps: Pick<AppDeps, "db" | "providerRegistry" | "pluginHostArtifacts">,
   providerId: string,
 ): HostDaemonBridgeLaunch {
   if (deps.providerRegistry.disabledProviderIds().has(providerId)) {

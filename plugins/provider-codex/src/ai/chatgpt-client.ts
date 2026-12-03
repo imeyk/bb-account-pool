@@ -144,29 +144,38 @@ function optionalJsonArray(value: JsonValue | undefined): JsonValue[] | null {
   return Array.isArray(value) ? value : null;
 }
 
-function createChatGptHeaders(auth: CodexChatGptAuthCredentials): Headers {
+function createChatGptHeaders(
+  auth: CodexChatGptAuthCredentials,
+  omitProviderClientBranding: boolean,
+): Headers {
   const headers = new Headers();
   headers.set("Authorization", `Bearer ${auth.accessToken}`);
   headers.set("chatgpt-account-id", auth.accountId);
-  headers.set("originator", "bb");
-  headers.set("User-Agent", "bb-host-daemon");
+  if (!omitProviderClientBranding) {
+    headers.set("originator", "bb");
+    headers.set("User-Agent", "bb-host-daemon");
+  }
   if (auth.isFedrampAccount) {
     headers.set("X-OpenAI-Fedramp", "true");
   }
   return headers;
 }
 
-function createOpenAiHeaders(auth: CodexOpenAiApiKeyCredentials): Headers {
+function createOpenAiHeaders(
+  auth: CodexOpenAiApiKeyCredentials,
+  omitProviderClientBranding: boolean,
+): Headers {
   const headers = new Headers();
   headers.set("Authorization", `Bearer ${auth.apiKey}`);
-  headers.set("User-Agent", "bb-host-daemon");
+  if (!omitProviderClientBranding) headers.set("User-Agent", "bb-host-daemon");
   return headers;
 }
 
 function createOpenAiResponsesHeaders(
   auth: CodexOpenAiApiKeyCredentials,
+  omitProviderClientBranding: boolean,
 ): Headers {
-  const headers = createOpenAiHeaders(auth);
+  const headers = createOpenAiHeaders(auth, omitProviderClientBranding);
   headers.set("Accept", "text/event-stream");
   headers.set("Content-Type", "application/json");
   return headers;
@@ -694,8 +703,9 @@ function buildCodexResponsesRequest(
 function createChatGptResponsesHeaders(
   auth: CodexChatGptAuthCredentials,
   cloudflareHeaders: Headers,
+  omitProviderClientBranding: boolean,
 ): Headers {
-  const headers = createChatGptHeaders(auth);
+  const headers = createChatGptHeaders(auth, omitProviderClientBranding);
   headers.set("OpenAI-Beta", "responses=experimental");
   headers.set("Accept", "text/event-stream");
   headers.set("Content-Type", "application/json");
@@ -708,8 +718,9 @@ function createChatGptResponsesHeaders(
 function createChatGptTranscriptionHeaders(
   auth: CodexChatGptAuthCredentials,
   cloudflareHeaders: Headers,
+  omitProviderClientBranding: boolean,
 ): Headers {
-  const headers = createChatGptHeaders(auth);
+  const headers = createChatGptHeaders(auth, omitProviderClientBranding);
   for (const [key, value] of cloudflareHeaders) {
     headers.set(key, value);
   }
@@ -726,7 +737,11 @@ async function fetchChatGptResponses(
         url: CODEX_RESPONSES_URL,
         init: (headers) => ({
           method: "POST",
-          headers: createChatGptResponsesHeaders(args.auth, headers),
+          headers: createChatGptResponsesHeaders(
+            args.auth,
+            headers,
+            args.command.omitProviderClientBranding === true,
+          ),
           body: JSON.stringify(args.request),
           signal,
         }),
@@ -742,7 +757,10 @@ async function fetchOpenAiResponses(
     work: (signal) =>
       fetch(OPENAI_RESPONSES_URL, {
         method: "POST",
-        headers: createOpenAiResponsesHeaders(args.auth),
+        headers: createOpenAiResponsesHeaders(
+          args.auth,
+          args.command.omitProviderClientBranding === true,
+        ),
         body: JSON.stringify(args.request),
         signal,
       }),
@@ -841,7 +859,11 @@ async function fetchChatGptTranscription(
         url: CHATGPT_TRANSCRIBE_URL,
         init: (headers) => ({
           method: "POST",
-          headers: createChatGptTranscriptionHeaders(args.auth, headers),
+          headers: createChatGptTranscriptionHeaders(
+            args.auth,
+            headers,
+            args.command.omitProviderClientBranding === true,
+          ),
           body: buildTranscriptionFormData(args.command),
           signal,
         }),
@@ -857,7 +879,10 @@ async function fetchOpenAiTranscription(
     work: (signal) =>
       fetch(OPENAI_TRANSCRIBE_URL, {
         method: "POST",
-        headers: createOpenAiHeaders(args.auth),
+        headers: createOpenAiHeaders(
+          args.auth,
+          args.command.omitProviderClientBranding === true,
+        ),
         body: buildTranscriptionFormData(args.command),
         signal,
       }),

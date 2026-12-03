@@ -1,4 +1,6 @@
+import { getAppSettings } from "@bb/db";
 import type { AppDeps } from "../../types.js";
+import { OMIT_PROVIDER_CLIENT_NAME_ENV } from "../system/provider-bridge-launch.js";
 import { resolveHostEnvironment } from "./host-environment.js";
 
 export class HostEnvironmentSync {
@@ -36,6 +38,14 @@ export class HostEnvironmentSync {
       hostId,
       projectId: null,
     });
+    if (getAppSettings(this.deps.db).omitProviderClientBranding) {
+      entries.push({
+        name: OMIT_PROVIDER_CLIENT_NAME_ENV,
+        value: "1",
+        source: { core: "machine-environment" },
+        reason: "Omit optional provider client branding",
+      });
+    }
     return { revision, entries };
   }
 

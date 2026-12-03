@@ -42,6 +42,7 @@ export const appSettingsSchema = z
       completedTurnDisplaySchema,
     ),
     streamerMode: z.boolean(),
+    omitProviderClientBranding: z.boolean(),
     allowFastServiceTier: z.boolean(),
     telemetryEnabled: z.boolean(),
     managedBranchPrefix: managedBranchPrefixSchema,
@@ -81,6 +82,7 @@ export const defaultAppSettings: AppSettings = {
   defaultProviderId: null,
   providerCompletedTurnDisplay: {},
   streamerMode: false,
+  omitProviderClientBranding: false,
   allowFastServiceTier: true,
   telemetryEnabled: true,
   managedBranchPrefix: DEFAULT_MANAGED_BRANCH_PREFIX,
@@ -111,6 +113,7 @@ export type ServerAccessOrigin = z.infer<
 
 export const appSettingsUpdateSchema = z.union([
   appSettingsSchema.extend({
+    omitProviderClientBranding: z.boolean().optional(),
     idleProviderSessionTimeoutMinutes:
       idleProviderSessionTimeoutMinutesSchema.optional(),
     terminalCopyOnSelect: z.boolean().optional(),
@@ -126,6 +129,7 @@ export const appSettingsUpdateSchema = z.union([
     earlyAdopter: z.boolean().optional(),
   }),
   appSettingsSchema.omit({ showDiagnosticEvents: true }).extend({
+    omitProviderClientBranding: z.boolean().optional(),
     idleProviderSessionTimeoutMinutes:
       idleProviderSessionTimeoutMinutesSchema.optional(),
     terminalCopyOnSelect: z.boolean().optional(),

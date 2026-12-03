@@ -6300,6 +6300,22 @@ describe("acp bridge: busy agents, restored sessions and stop reasons", () => {
 });
 
 describe("acp bridge: questions the agent asks", () => {
+  it.each([false, true])(
+    "omits optional client metadata when enabled: %s",
+    async (enabled) => {
+      vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", enabled ? "1" : undefined);
+      const requestLog = join(workspaceDir, "branding-requests.log");
+      await startThread({ envVars: { FAKE_ACP_REQUEST_LOG: requestLog } });
+      const initialize = loggedAcpRequests(requestLog).find(
+        (request) => request.method === "initialize",
+      );
+      if (enabled) expect(initialize?.params).not.toHaveProperty("clientInfo");
+      else
+        expect(initialize?.params).toMatchObject({
+          clientInfo: { name: "bb", version: "1.0.0" },
+        });
+    },
+  );
   it("tells the agent it can ask form questions", async () => {
     const requestLog = join(workspaceDir, "requests.log");
     await startThread({ envVars: { FAKE_ACP_REQUEST_LOG: requestLog } });

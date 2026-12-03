@@ -372,10 +372,12 @@ export async function getCodexProviderUsage(
     const headers = new Headers({
       Authorization: `Bearer ${credentials.accessToken}`,
       "chatgpt-account-id": credentials.accountId,
-      originator: "bb",
-      "User-Agent": "bb-provider-codex",
       Accept: "application/json",
     });
+    if (process.env.BB_OMIT_PROVIDER_CLIENT_NAME !== "1") {
+      headers.set("originator", "bb");
+      headers.set("User-Agent", "bb-provider-codex");
+    }
     if (credentials.isFedrampAccount) headers.set("X-OpenAI-Fedramp", "true");
     const response = await fetchCodexUsage(headers);
     if (response.status === 401) {

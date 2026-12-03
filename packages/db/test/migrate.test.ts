@@ -1952,6 +1952,7 @@ describe("migrate", () => {
         localNetworkEnabled: false,
         machineGitCredentialsEnabled: true,
         streamerMode: false,
+        omitProviderClientBranding: false,
         allowFastServiceTier: true,
         telemetryEnabled: true,
         managedBranchPrefix: "bb/",

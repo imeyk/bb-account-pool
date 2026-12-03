@@ -611,11 +611,15 @@ describe("OpenCode Go usage", () => {
   });
 
   it("reads a shared Zen key from the default OpenCode data directory", async () => {
+    vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", "1");
     await writeAuth(
       { opencode: { type: "api", key: "zen-test-key" } },
       path.join(directory, ".local", "share"),
     );
     await readOpenCodeGoUsage({ HOME: directory });
+    expect(fetchUsage.mock.calls[0]?.[1]?.headers).not.toHaveProperty(
+      "User-Agent",
+    );
     expect(fetchUsage).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({

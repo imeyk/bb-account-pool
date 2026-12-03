@@ -30,6 +30,9 @@ it("returns a transcript when the endpoint responds after 64 seconds", async () 
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.has("originator")).toBe(false);
+      expect(headers.has("user-agent")).toBe(false);
       const signal = init?.signal;
       if (!signal) throw new Error("Missing request cancellation signal");
       return new Promise<Response>((resolve, reject) => {
@@ -46,7 +49,14 @@ it("returns a transcript when the endpoint responds after 64 seconds", async () 
     }),
   );
   const { bb, harness } = createFakePluginHost({
-    sdk: { system: { config: async () => ({ primaryHostId: "host-1" }) } },
+    sdk: {
+      system: {
+        config: async () => ({
+          primaryHostId: "host-1",
+          generalSettings: { omitProviderClientBranding: true },
+        }),
+      },
+    },
     experimental_callHostRpc: async (call) => ({
       ok: true,
       text: await transcribeCodexVoice(

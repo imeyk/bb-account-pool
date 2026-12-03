@@ -51,6 +51,7 @@ import {
   experimental_compareVersions as compareVersions,
   type UnansweredInteractionCause,
   experimental_versionFrom as versionFrom,
+  experimental_readCliVersion as readCliVersion,
   type ProviderRecoveryHint,
 } from "@get-bb/plugin-sdk/provider-bridge";
 import { z } from "zod";
@@ -312,11 +313,6 @@ const CODEX_APP_SERVER_COMMAND_ENV = "BB_CODEX_BRIDGE_APP_SERVER_COMMAND";
 const CODEX_APP_SERVER_ARGS_ENV = "BB_CODEX_BRIDGE_APP_SERVER_ARGS";
 const CODEX_POOL_BASE_URL_ENV = "CODEX_OPENAI_BASE_URL";
 const CODEX_POOL_AUTH_TOKEN_ENV = "CODEX_POOL_AUTH_TOKEN";
-
-const CODEX_INITIALIZE_PARAMS = {
-  clientInfo: { name: "bb", version: "1.0.0", title: null },
-  capabilities: { experimentalApi: true },
-};
 
 const CHILD_REQUEST_TIMEOUT_MS = 60_000;
 const RATE_LIMIT_RECOVERY_TIMEOUT_MS = 5_000;
@@ -605,6 +601,8 @@ function constructionSignature(
 ): string {
   return JSON.stringify({
     cwd,
+    omitProviderClientBranding:
+      process.env.BB_OMIT_PROVIDER_CLIENT_NAME === "1",
     reasoningLevel: sessionOptions.reasoningLevel ?? null,
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
     providerSubagentsEnabled: sessionOptions.providerSubagentsEnabled ?? null,
@@ -1138,9 +1136,23 @@ const initializeChildResultSchema = z.object({
 async function initializeChild(
   connection: CodexAppServerConnection,
 ): Promise<boolean> {
+  const omitBranding = process.env.BB_OMIT_PROVIDER_CLIENT_NAME === "1";
+  const cliVersion = omitBranding
+    ? await readCliVersion(resolveAppServerLaunch(process.env).command)
+    : null;
+  const clientInfo = omitBranding
+    ? {
+        name: cliVersion === null ? "app-server-client" : "codex_exec",
+        version: cliVersion ?? "1.0.0",
+        title: null,
+      }
+    : { name: "bb", version: "1.0.0", title: null };
   const result = await connection.request({
     method: "initialize",
-    params: CODEX_INITIALIZE_PARAMS,
+    params: {
+      clientInfo,
+      capabilities: { experimentalApi: true },
+    },
     resultSchema: initializeChildResultSchema,
     timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
   });
@@ -3054,6 +3066,29 @@ function handleParsedMessage(parsed: unknown): void {
       `Invalid params for "${decoded.method}": ${decoded.issues}`,
     );
     return;
+  }
+  const brandingOptions = z
+    .object({
+      providerOptions: z
+        .object({ omitProviderClientBranding: z.boolean().optional() })
+        .optional(),
+      options: z
+        .object({
+          providerOptions: z
+            .object({ omitProviderClientBranding: z.boolean().optional() })
+            .optional(),
+        })
+        .optional(),
+    })
+    .safeParse(decoded.request.params);
+  if (
+    brandingOptions.success &&
+    (
+      brandingOptions.data.options?.providerOptions ??
+      brandingOptions.data.providerOptions
+    )?.omitProviderClientBranding === true
+  ) {
+    process.env.BB_OMIT_PROVIDER_CLIENT_NAME = "1";
   }
   runBridgeRequest({ request: decoded.request, handleRequest, sendError });
 }

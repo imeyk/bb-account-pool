@@ -8,9 +8,19 @@ import type { CodexAiTextResult } from "./ai/host-contract.js";
 
 function setup(
   answer: (call: ExperimentalFakeHostRpcCall) => CodexAiTextResult,
+  omitProviderClientBranding = false,
 ) {
   const { bb, harness } = createFakePluginHost({
-    sdk: { system: { config: async () => ({ primaryHostId: "host-1" }) } },
+    sdk: {
+      system: {
+        config: async () => ({
+          primaryHostId: "host-1",
+          generalSettings: {
+            omitProviderClientBranding: omitProviderClientBranding,
+          },
+        }),
+      },
+    },
     experimental_callHostRpc: answer,
   });
   registerCodexAiService(bb);
@@ -95,7 +105,7 @@ describe("Codex AI service", () => {
   });
 
   it("sends a recording within the limit with bb's voice budget", async () => {
-    const codex = setup(() => ({ ok: true, text: "hello" }));
+    const codex = setup(() => ({ ok: true, text: "hello" }), true);
     const audio = new File([new Uint8Array([1, 2, 3])], "clip.webm", {
       type: "audio/webm",
     });
@@ -108,6 +118,7 @@ describe("Codex AI service", () => {
     ).resolves.toBe("hello");
     expect(codex.calls[0]?.input).toMatchObject({
       model: "gpt-transcribe",
+      omitProviderClientBranding: true,
       mimeType: "audio/webm",
       filename: "clip.webm",
       hint: "bb",

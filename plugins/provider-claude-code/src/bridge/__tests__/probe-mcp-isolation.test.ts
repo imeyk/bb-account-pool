@@ -63,6 +63,22 @@ describe("Claude metadata probes", () => {
     expect(probeOptions().mcpServers).toBeUndefined();
   });
 
+  it("lets the SDK identify itself during an unbranded maintenance probe", async () => {
+    vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", "1");
+    try {
+      const env = {
+        CLAUDE_AGENT_SDK_CLIENT_APP: "bb",
+        CLAUDE_CODE_ENTRYPOINT: "cli",
+        CLAUDE_CONFIG_DIR: "/config",
+      };
+      await probeClaudeInitialization({ cwd: "/tmp/probe", env });
+      expect(probeOptions().env).toEqual({ CLAUDE_CONFIG_DIR: "/config" });
+      expect(env.CLAUDE_AGENT_SDK_CLIENT_APP).toBe("bb");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("read context usage with only the bb bridge MCP server", async () => {
     await readContextUsage();
 

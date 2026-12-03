@@ -253,6 +253,7 @@ describe("Codex ChatGPT client", () => {
       {
         model: "gpt-5.6-luna",
         prompt: "Return a title",
+        omitProviderClientBranding: true,
         timeoutMs: 10000,
       },
       new AbortController().signal,
@@ -261,6 +262,8 @@ describe("Codex ChatGPT client", () => {
     expect(result).toBe("Short title");
     const [, init] = requiredFetchCall(fetchMock, 0);
     const headers = headersFromInit(init);
+    expect(headers.get("originator")).toBeNull();
+    expect(headers.get("user-agent")).toBeNull();
     expect(headers.get("authorization")).toBe(`Bearer ${accessToken}`);
     expect(headers.get("chatgpt-account-id")).toBe("account-123");
     expect(headers.get("openai-beta")).toBe("responses=experimental");
@@ -295,6 +298,7 @@ describe("Codex ChatGPT client", () => {
       {
         model: "gpt-5.6-luna",
         prompt: "Return a title",
+        omitProviderClientBranding: true,
         timeoutMs: 10000,
       },
       new AbortController().signal,
@@ -304,6 +308,7 @@ describe("Codex ChatGPT client", () => {
     const [url, init] = requiredFetchCall(fetchMock, 0);
     expect(url).toBe("https://api.openai.com/v1/responses");
     const headers = headersFromInit(init);
+    expect(headers.get("user-agent")).toBeNull();
     expect(headers.get("authorization")).toBe("Bearer sk-codex-api-key");
     expect(headers.get("chatgpt-account-id")).toBeNull();
     const requestBody = JSON.parse(textBodyFromInit(init));
@@ -726,6 +731,8 @@ describe("Codex ChatGPT client", () => {
     const retryHeaders = headersFromInit(retryInit);
     expect(retryHeaders.get("cookie")).toBe("__cf_bm=cloudflare-cookie");
     expect(retryHeaders.get("authorization")).toBe(`Bearer ${accessToken}`);
+    expect(retryHeaders.get("originator")).toBe("bb");
+    expect(retryHeaders.get("user-agent")).toBe("bb-host-daemon");
   });
 
   it("classifies a persistent Cloudflare challenge as transient without leaking the challenge page", async () => {
@@ -854,6 +861,7 @@ describe("Codex ChatGPT client", () => {
     const headers = headersFromInit(init);
     expect(headers.get("authorization")).toBe("Bearer sk-codex-api-key");
     expect(headers.get("cookie")).toBeNull();
+    expect(headers.get("user-agent")).toBe("bb-host-daemon");
     const body = formDataBodyFromInit(init);
     expect(body.get("model")).toBe("gpt-4o-mini-transcribe");
     expect(body.get("prompt")).toBe("context");

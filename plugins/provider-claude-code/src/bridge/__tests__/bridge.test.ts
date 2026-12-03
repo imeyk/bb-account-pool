@@ -4360,6 +4360,9 @@ describe("bridge", () => {
       return query;
     });
 
+    vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", "1");
+    vi.stubEnv("CLAUDE_AGENT_SDK_CLIENT_APP", "bb");
+    vi.stubEnv("CLAUDE_CODE_ENTRYPOINT", "cli");
     const originalHome = process.env.HOME;
     process.env.HOME = "/Users/test-bb";
     try {
@@ -4382,7 +4385,7 @@ describe("bridge", () => {
 
       const queryOptions = getLatestQueryOptions();
       expect(queryOptions.env?.HOME).toBe("/Users/test-bb");
-      expect(queryOptions.env?.CLAUDE_CODE_ENTRYPOINT).toBe("cli");
+      expect(queryOptions.env?.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
       expect(queryOptions.env?.CLAUDE_AGENT_SDK_CLIENT_APP).toBeUndefined();
       expect(queryOptions.settingSources).toEqual(["user", "project", "local"]);
 
@@ -4396,6 +4399,7 @@ describe("bridge", () => {
       queries[0]?.finish();
       await bridge.waitForResponse(2);
     } finally {
+      vi.unstubAllEnvs();
       if (originalHome === undefined) {
         delete process.env.HOME;
       } else {

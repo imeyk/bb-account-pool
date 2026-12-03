@@ -2,7 +2,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { BRIDGE_JSON_RPC_ERRORS } from "@get-bb/plugin-sdk/provider-bridge";
+import { z } from "zod";
+import {
+  BRIDGE_JSON_RPC_ERRORS,
+  experimental_readCliVersion as readCliVersion,
+} from "@get-bb/plugin-sdk/provider-bridge";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { experimental_killAllChildrenForTests, handleLine } from "./bridge.js";
 import {
@@ -13,7 +17,16 @@ import {
 let harness: ReturnType<typeof createBridgeJsonRpcTestHarness>;
 const temporaryDirectories: string[] = [];
 
+vi.mock("@get-bb/plugin-sdk/provider-bridge", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@get-bb/plugin-sdk/provider-bridge")
+  >()),
+  experimental_readCliVersion: vi.fn(),
+}));
+
 beforeEach(() => {
+  vi.mocked(readCliVersion).mockReset();
+  vi.mocked(readCliVersion).mockResolvedValue(null);
   stubFakeCodexAppServer();
   harness = createBridgeJsonRpcTestHarness(handleLine);
 });
@@ -30,9 +43,14 @@ afterEach(async () => {
 });
 
 it("refreshes the catalog when new models become available", async () => {
+  vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", undefined);
+  vi.mocked(readCliVersion)
+    .mockResolvedValueOnce("0.172.0")
+    .mockResolvedValueOnce("0.173.0");
   const workDir = await mkdtemp(join(tmpdir(), "bb-codex-model-refresh-"));
   temporaryDirectories.push(workDir);
   const scriptPath = join(workDir, "script.json");
+  const requestLogPath = join(workDir, "requests.jsonl");
   const firstCatalog = [{ id: "first", model: "first", isDefault: true }];
   const nextCatalog = [
     ...firstCatalog,
@@ -40,24 +58,109 @@ it("refreshes the catalog when new models become available", async () => {
   ];
   await writeFile(
     scriptPath,
-    JSON.stringify({ modelList: { data: firstCatalog }, turns: [] }),
+    JSON.stringify({
+      requestLogPath,
+      modelList: { data: firstCatalog },
+      turns: [],
+    }),
   );
   stubFakeCodexAppServer(scriptPath);
-  harness.sendRequest(1, "model/list", { envVars: {} });
+  harness.sendRequest(1, "model/list", {
+    envVars: {},
+    providerOptions: { omitProviderClientBranding: true },
+  });
   const first = await harness.waitForResponse(1);
   await writeFile(
     scriptPath,
-    JSON.stringify({ modelList: { data: nextCatalog }, turns: [] }),
+    JSON.stringify({
+      requestLogPath,
+      modelList: { data: nextCatalog },
+      turns: [],
+    }),
   );
   harness.sendRequest(2, "model/list", { envVars: {} });
   const second = await harness.waitForResponse(2);
 
   expect(first.error).toBeUndefined();
+  const requests = (await readFile(requestLogPath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(
+    requests
+      .filter((request) => request.method === "initialize")
+      .map((request) => request.params.clientInfo),
+  ).toEqual([
+    { name: "codex_exec", title: null, version: "0.172.0" },
+    { name: "codex_exec", title: null, version: "0.173.0" },
+  ]);
+  expect(readCliVersion).toHaveBeenCalledWith(process.execPath);
   expect(second.error).toBeUndefined();
   expect(first.result).toMatchObject({ models: [{ model: "first" }] });
   expect(second.result).toMatchObject({
     models: [{ model: "first" }, { model: "new" }],
   });
+});
+
+it("rebuilds an existing pooled session when client branding is disabled", async () => {
+  vi.stubEnv("BB_OMIT_PROVIDER_CLIENT_NAME", undefined);
+  vi.mocked(readCliVersion).mockResolvedValue("0.173.0");
+  const workDir = await mkdtemp(join(tmpdir(), "bb-codex-branding-pool-"));
+  temporaryDirectories.push(workDir);
+  const scriptPath = join(workDir, "script.json");
+  const requestLogPath = join(workDir, "requests.jsonl");
+  await writeFile(
+    scriptPath,
+    JSON.stringify({
+      requestLogPath,
+      resumedModelProvider: "bb-account-pool",
+      turns: [],
+    }),
+  );
+  stubFakeCodexAppServer(scriptPath);
+  const options = {
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    envVars: {
+      CODEX_OPENAI_BASE_URL: "http://127.0.0.1:1/pool/v1",
+      CODEX_POOL_AUTH_TOKEN: "machine-token",
+    },
+  };
+  harness.sendRequest(1, "thread/start", {
+    threadId: "thr_branding_pool",
+    cwd: workDir,
+    instructionMode: "append",
+    options,
+  });
+  const started = await harness.waitForResponse(1);
+  expect(started.error).toBeUndefined();
+  harness.sendRequest(2, "turn/start", {
+    threadId: "thr_branding_pool",
+    providerThreadId: z
+      .object({ providerThreadId: z.string() })
+      .parse(started.result).providerThreadId,
+    clientRequestId: "creq_abcdefghjk",
+    input: [{ type: "text", text: "hello", mentions: [] }],
+    options: {
+      ...options,
+      providerOptions: { omitProviderClientBranding: true },
+    },
+  });
+  expect((await harness.waitForResponse(2)).error).toBeUndefined();
+  expect(harness.messages).toContainEqual(
+    expect.objectContaining({ method: "session/replaced" }),
+  );
+  const requests = (await readFile(requestLogPath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(
+    requests
+      .filter((request) => request.method === "initialize")
+      .map((request) => request.params.clientInfo),
+  ).toEqual([
+    { name: "bb", title: null, version: "1.0.0" },
+    { name: "codex_exec", title: null, version: "0.173.0" },
+  ]);
 });
 
 it("publishes the model catalog returned by a newly opened session", async () => {

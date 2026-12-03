@@ -87,6 +87,32 @@ it("synchronizes configured variables to every connected host and reports real c
     expect(JSON.parse(sent[3]!)).toMatchObject({
       environment: { entries: [] },
     });
+    setAppSettings(db, {
+      ...defaultAppSettings,
+      machineGitCredentialsEnabled: false,
+      omitProviderClientBranding: true,
+    });
+    hub.notifySystem(["config-changed"]);
+    await vi.waitFor(() => expect(sent).toHaveLength(5));
+    expect(JSON.parse(sent[4]!)).toMatchObject({
+      environment: {
+        entries: [
+          expect.objectContaining({
+            name: "BB_OMIT_PROVIDER_CLIENT_NAME",
+            value: "1",
+          }),
+        ],
+      },
+    });
+    setAppSettings(db, {
+      ...defaultAppSettings,
+      machineGitCredentialsEnabled: false,
+    });
+    hub.notifySystem(["config-changed"]);
+    await vi.waitFor(() => expect(sent).toHaveLength(6));
+    expect(JSON.parse(sent[5]!)).toMatchObject({
+      environment: { entries: [] },
+    });
   } finally {
     hub.unregisterDaemon("session-1");
     hub.unregisterDaemon("session-2");
