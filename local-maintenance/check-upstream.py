@@ -180,7 +180,7 @@ def intact(record):
 def check():
     accepted = json.loads((ROOT / "local-maintenance/accepted-runtime.json").read_text())
     hashes = runtime_health(accepted)
-    base, fork = rev(BASE), rev(FORK)
+    base, fork = rev(BASE), rev(accepted.get("forkRef", FORK))
     if base != accepted["upstreamCommit"]:
         raise ValueError("База форка отличается от принятого upstreamCommit")
     tag = latest_release()
