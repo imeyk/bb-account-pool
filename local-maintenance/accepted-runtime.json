@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "bbVersion": "0.51.0",
   "upstreamCommit": "2f766f523f448b2e2167a5cf8370448e1ab93406",
-  "forkCommit": "24b96e60fccbcec7772682954c11331c48011991",
+  "forkCommit": "15eb5a374c1d5c7608804d0faa0fd8d5a20ab45a",
   "pluginVersion": "0.1.5",
   "components": [
     "server",
@@ -11,14 +11,14 @@
     "dist"
   ],
   "runtimeSha256": {
-    "server": "1323dcd92074ba25b55e2d0dfd7042220bd9ceb8fd12866951c481efee054f62",
+    "server": "32918f1f1303a4a8d6a88164d51326025266a8d1a38fc89df7b6a8e7b498c909",
     "host-daemon": "53e38d5d748a00aba828114430a4626584e6b1050909cbd324b3dda155938327",
     "app": "ac4174a54a0214ead686d3ee33881c6d1df28243d139d94a7c62a1b02310d5c3",
     "dist": "f6a39b222a2d9172f86fdd09d1950d1d0b5e9ff2de147107a44821841d47f504"
   },
-  "acceptedAt": "2026-12-03T11:46:33.989820+00:00",
-  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-composer-24b96e60f/bb-app.tar.gz",
-  "artifactSha256": "d28f620feb2c86d52eb0249d9784359137f21551fc803a6307abe51d739a693a",
+  "acceptedAt": "2026-12-03T11:54:01.341564+00:00",
+  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-pc-catalog-15eb5a374/bb-app.tar.gz",
+  "artifactSha256": "2917d2e946842701754a8c2bfb773e5c7f963f808999cf96987943ba09a0e519",
   "checks": {
     "poolTests": 558,
     "coreTests": 38,
@@ -34,14 +34,14 @@
     "appTests": 228,
     "sdkSubmissionTests": 2
   },
-  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-composer-24b96e60f/bb-app.tar.gz",
-  "dependenciesArtifactSha256": "d28f620feb2c86d52eb0249d9784359137f21551fc803a6307abe51d739a693a",
+  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-pc-catalog-15eb5a374/bb-app.tar.gz",
+  "dependenciesArtifactSha256": "2917d2e946842701754a8c2bfb773e5c7f963f808999cf96987943ba09a0e519",
   "managedStateBackup": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/before-switch/bb-app-update.json",
   "nodeAbi": "137",
   "nodeVersion": "v24.22.1",
   "forkRef": "refs/heads/feature/antigravity-pool",
   "artifactIncludesProductionDependencies": true,
   "userApprovedProductionInstall": true,
-  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-composer-24b96e60f/deployment.json",
+  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-pc-catalog-15eb5a374/deployment.json",
   "rollbackPackage": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/candidate"
 }
