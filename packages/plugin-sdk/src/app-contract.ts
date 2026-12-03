@@ -5412,6 +5412,10 @@ export interface PluginComposerApi {
   readonly draft: ComposerDraftSnapshot;
   /** Current picker values, or null when this composer has no pickers. Stable until a picker value changes. */
   readonly selection: ComposerSelection | null;
+  /** First-party Account Pooler data for this draft's ordinary send. Null clears only this plugin's data. Conflicting owners reject. Retained across popup dismissal, cleared after successful submission. */
+  readonly internal_DO_NOT_USE_submissionData: JsonValue | null;
+  /** First-party Account Pooler only. Sets JSON delivered through the existing pluginSubmission dispatch contract. Explicit submit data takes precedence. */
+  internal_DO_NOT_USE_setSubmissionData(data: JsonValue | null): void;
   /**
    * Replace text and mentions together in one committed change. An updater
    * receives the latest immutable snapshot, including attachments, and must

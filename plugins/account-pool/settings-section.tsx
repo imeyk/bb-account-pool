@@ -2889,6 +2889,106 @@ function LoginDialog({
   );
 }
 
+function submissionAccountId(data: unknown): string | null {
+  return data !== null &&
+    typeof data === "object" &&
+    "accountId" in data &&
+    typeof data.accountId === "string"
+    ? data.accountId
+    : null;
+}
+
+export function ComposerAccount() {
+  const composer = useComposer();
+  const rpc = useRpc<typeof accountPoolRpcContract>();
+  const threadId =
+    composer.scope.kind === "thread" ? composer.scope.threadId : null;
+  const draftChoice = submissionAccountId(
+    composer.internal_DO_NOT_USE_submissionData,
+  );
+  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
+  const [savedChoice, setSavedChoice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useRealtime(ACCOUNT_POOL_ACCOUNTS_CHANGED, () =>
+    setRevision((value) => value + 1),
+  );
+  const refresh = useCallback(async () => {
+    const [pool, saved] = await Promise.all([
+      rpc.call("status.get", null),
+      threadId ? rpc.call("thread.choice", { threadId }) : null,
+    ]);
+    return { pool, saved };
+  }, [rpc, threadId]);
+  useEffect(() => {
+    let active = true;
+    void refresh()
+      .then(({ pool, saved }) => {
+        if (!active) return;
+        setAccounts(pool.accounts);
+        setSavedChoice(saved);
+        setLoadError(false);
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refresh, draftChoice, revision]);
+  const selected = accounts.find(
+    (account) => account.id === (draftChoice ?? savedChoice),
+  );
+  const matchesProvider =
+    selected !== undefined &&
+    agentProviderId(selected.provider) === composer.selection?.providerId;
+  useEffect(() => {
+    if (
+      draftChoice &&
+      selected &&
+      !matchesProvider &&
+      submissionAccountId(composer.internal_DO_NOT_USE_submissionData) ===
+        draftChoice
+    )
+      composer.internal_DO_NOT_USE_setSubmissionData(null);
+  }, [composer, draftChoice, selected, matchesProvider]);
+  const label = matchesProvider
+    ? selected.label
+    : draftChoice
+      ? "Аккаунт недоступен"
+      : loadError
+        ? "Проверить аккаунт"
+        : "Авто";
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="h-7 min-w-0 max-w-48 shrink gap-1.5 px-1.5 text-xs"
+      aria-label={`Аккаунт: ${label}`}
+      disabled={composer.isRunning || composer.isSubmitting}
+      onClick={() => {
+        composer.experimental_openPopup("account-choice");
+      }}
+    >
+      <Icon
+        name={matchesProvider ? "UserRound" : "Layers"}
+        className="size-3.5 shrink-0"
+      />
+      <span
+        className="truncate"
+        title={
+          matchesProvider
+            ? `${providerTitle(selected.provider)}: ${selected.label}`
+            : label
+        }
+      >
+        {label}
+      </span>
+    </Button>
+  );
+}
+
 function AccountChoice({ threadId }: { threadId: string | null }) {
   const composer = useComposer();
   const sdk = useSdk();
@@ -2908,7 +3008,19 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
       .then(([pool, saved, thread]) => {
         if (!active) return;
         setStatus(pool);
-        setChoice(saved);
+        const selectedId =
+          submissionAccountId(composer.internal_DO_NOT_USE_submissionData) ??
+          saved;
+        const selected = pool.accounts.find(
+          (account) => account.id === selectedId,
+        );
+        setChoice(
+          selected &&
+            agentProviderId(selected.provider) ===
+              composer.selection?.providerId
+            ? selectedId
+            : null,
+        );
         setOriginalProvider(thread?.providerId ?? null);
         setBusy(false);
       })
@@ -2918,7 +3030,7 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
     return () => {
       active = false;
     };
-  }, [rpc, sdk, threadId]);
+  }, [composer, rpc, sdk, threadId]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -2933,27 +3045,28 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
   }
   const providerId = (account: AccountSummary) =>
     agentProviderId(account.provider);
-  const selected = status?.accounts.find((a) => a.id === choice);
-  const switchThread = Boolean(
-    threadId && selected && providerId(selected) !== originalProvider,
-  );
   const locked = busy || composer.isRunning;
   async function choose(account: AccountSummary | null) {
-    if (threadId && (!account || providerId(account) === originalProvider)) {
-      if (account && composer.selection?.providerId !== originalProvider) {
-        const settled = await composer.setSelection({
-          providerId: providerId(account),
-        });
-        if (settled.providerId !== originalProvider)
-          throw new Error("Провайдер недоступен на этой машине.");
-      }
+    if (account && composer.selection?.providerId !== providerId(account)) {
+      const settled = await composer.setSelection({
+        providerId: providerId(account),
+      });
+      if (settled.providerId !== providerId(account))
+        throw new Error("Провайдер недоступен на этой машине.");
+      if (!settled.model)
+        throw new Error("Для этого провайдера нет доступной модели.");
+    }
+    if (threadId && composer.selection?.providerId === originalProvider) {
       await rpc.call("thread.choose", {
         threadId,
         accountId: account?.id ?? null,
       });
-      composer.experimental_closePopup();
     }
+    composer.internal_DO_NOT_USE_setSubmissionData(
+      account ? { accountId: account.id } : null,
+    );
     setChoice(account?.id ?? null);
+    composer.experimental_closePopup();
   }
   return (
     <div
@@ -3059,48 +3172,6 @@ function AccountChoice({ threadId }: { threadId: string | null }) {
           </section>
         );
       })}
-      {(threadId === null || switchThread) && (
-        <div className="flex flex-col gap-2 border-t p-2">
-          {switchThread && (
-            <p className="text-xs text-muted-foreground">
-              BB продолжит разговор в новом чате выбранного провайдера.
-            </p>
-          )}
-          <Button
-            size="sm"
-            disabled={
-              locked ||
-              composer.isSubmittingBlocked ||
-              (choice !== null && !selected?.enabled)
-            }
-            onClick={() =>
-              void run(async () => {
-                if (
-                  selected &&
-                  composer.selection?.providerId !== providerId(selected)
-                ) {
-                  const settled = await composer.setSelection({
-                    providerId: providerId(selected),
-                  });
-                  if (
-                    settled.providerId !== providerId(selected) ||
-                    !settled.model
-                  )
-                    throw new Error(
-                      "Для этого провайдера нет доступной модели.",
-                    );
-                }
-                await composer.submit(
-                  choice ? { experimental_data: { accountId: choice } } : {},
-                );
-                composer.experimental_closePopup();
-              })
-            }
-          >
-            {switchThread ? "Продолжить в новом чате" : "Отправить"}
-          </Button>
-        </div>
-      )}
       {error && (
         <p className="px-2 text-xs text-destructive" role="alert">
           {error}

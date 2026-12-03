@@ -43,6 +43,75 @@ export interface ComposerSubmitExtras {
   pluginSubmission?: { pluginId: string; data: JsonValue };
 }
 
+const draftSubmissions = new Map<
+  string,
+  NonNullable<ComposerSubmitExtras["pluginSubmission"]>
+>();
+const draftSubmissionListeners = new Map<string, Set<() => void>>();
+
+function freezeSubmissionData(value: JsonValue): JsonValue {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeSubmissionData(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export function getComposerSubmissionData(key: string) {
+  return draftSubmissions.get(key) ?? null;
+}
+
+export function subscribeComposerSubmissionData(
+  key: string,
+  listener: () => void,
+) {
+  let listeners = draftSubmissionListeners.get(key);
+  if (!listeners) draftSubmissionListeners.set(key, (listeners = new Set()));
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) draftSubmissionListeners.delete(key);
+  };
+}
+
+export function setComposerSubmissionData(
+  key: string,
+  pluginId: string,
+  data: JsonValue | null,
+) {
+  const current = draftSubmissions.get(key);
+  if (current && current.pluginId !== pluginId) {
+    if (data === null) return;
+    throw new Error("Another plugin owns this draft's submission data.");
+  }
+  if (data === null) draftSubmissions.delete(key);
+  else
+    draftSubmissions.set(key, {
+      pluginId,
+      data: freezeSubmissionData(JSON.parse(JSON.stringify(data))),
+    });
+  for (const listener of draftSubmissionListeners.get(key) ?? []) listener();
+}
+
+export function resolveComposerSubmissionData(
+  key: string,
+  extras: ComposerSubmitExtras = {},
+): ComposerSubmitExtras {
+  const current = draftSubmissions.get(key);
+  return current && extras.pluginSubmission === undefined
+    ? { ...extras, pluginSubmission: current }
+    : extras;
+}
+
+export function clearComposerSubmissionData(
+  key: string,
+  expected: ComposerSubmitExtras["pluginSubmission"],
+) {
+  const current = draftSubmissions.get(key);
+  if (current && current === expected)
+    setComposerSubmissionData(key, current.pluginId, null);
+}
+
 export interface ComposerEditorSubmission extends ComposerSubmitExtras {
   mode: "enter" | "queue-if-active" | "steer-if-active";
 }
@@ -378,6 +447,14 @@ export function createComposerHandleBinding(
     },
     get selection() {
       return target().getSelection();
+    },
+    get internal_DO_NOT_USE_submissionData() {
+      const current = getComposerSubmissionData(target().key);
+      return current?.pluginId === controller.pluginId ? current.data : null;
+    },
+    internal_DO_NOT_USE_setSubmissionData(data) {
+      requireAvailable();
+      setComposerSubmissionData(target().key, controller.pluginId, data);
     },
     setText: (next) => {
       warnDeprecatedComposerMember("setText", "replace");

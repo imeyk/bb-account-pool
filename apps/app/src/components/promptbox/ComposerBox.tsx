@@ -82,6 +82,12 @@ import type {
   ComposerSubmitExtras,
 } from "@get-bb/plugin-sdk/internal/composer-handle";
 import {
+  getComposerSubmissionData,
+  resolveComposerSubmissionData,
+  clearComposerSubmissionData,
+} from "@get-bb/plugin-sdk/internal/composer-handle";
+import { subscribeComposerSubmitted } from "@/lib/composer-submissions";
+import {
   composerHostState,
   type ComposerHostState,
 } from "./composer-host-state";
@@ -482,7 +488,49 @@ function useComposerRendererHostApi({
     }
     previousAttachmentPathsRef.current = paths;
   }, [draftAttachments]);
-  const inputSubmission = composerSubmission(submission, onSubmit);
+  const boxHost = useMemo<PluginComposerHost>(
+    () => ({
+      ...(host ?? {
+        scope: DEFAULT_COMPOSER_SCOPE,
+        textEffectKey: `composer-box:${syntheticKey}`,
+        focus: () => {},
+      }),
+      getCurrent: draftStore.getCurrent,
+      subscribeDraft: draftStore.subscribeDraft,
+      setDraft: draftStore.setDraft,
+    }),
+    [draftStore, host, syntheticKey],
+  );
+  const key = boxHost.textEffectKey;
+  const runWithSubmissionData = async (
+    run: ComposerBoxProps["onSubmit"],
+    extras?: ComposerSubmitExtras,
+  ) => {
+    const pending = getComposerSubmissionData(key);
+    const unsubscribe = subscribeComposerSubmitted(boxHost.scope, () => {
+      clearComposerSubmissionData(key, pending ?? undefined);
+    });
+    try {
+      if (pending === null && extras === undefined) await run();
+      else await run(resolveComposerSubmissionData(key, extras));
+    } finally {
+      unsubscribe();
+    }
+  };
+  const inputSubmission = composerSubmission(
+    submission === undefined
+      ? undefined
+      : {
+          ...submission,
+          ...(submission.onModifierSubmit === undefined
+            ? {}
+            : {
+                onModifierSubmit: (extras?: ComposerSubmitExtras) =>
+                  runWithSubmissionData(submission.onModifierSubmit!, extras),
+              }),
+        },
+    (extras) => runWithSubmissionData(onSubmit, extras),
+  );
   const hostState = useStableComposerHostState(
     composerHostState({
       submission: inputSubmission,
@@ -516,22 +564,8 @@ function useComposerRendererHostApi({
             "This composer can't submit right now.",
         );
       }
-      await run(extras);
+      await runWithSubmissionData(run, extras);
     };
-  const boxHost = useMemo<PluginComposerHost>(
-    () => ({
-      ...(host ?? {
-        scope: DEFAULT_COMPOSER_SCOPE,
-        textEffectKey: `composer-box:${syntheticKey}`,
-        focus: () => {},
-      }),
-      getCurrent: draftStore.getCurrent,
-      subscribeDraft: draftStore.subscribeDraft,
-      setDraft: draftStore.setDraft,
-    }),
-    [draftStore, host, syntheticKey],
-  );
-  const key = boxHost.textEffectKey;
   const inputLocked = useComposerInputLock(key);
   const focusComposerShortcut = useAppCommandShortcut("composer.focus");
   const dispatchAppCommandKey = useAppCommandKeyDispatch();

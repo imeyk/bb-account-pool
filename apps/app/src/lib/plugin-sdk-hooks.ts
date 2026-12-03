@@ -57,7 +57,11 @@ import {
   subscribeComposerEditorBridges,
   useComposerEditorBridge,
 } from "@/lib/composer-editor-registry";
-import { createComposerHandleBinding } from "@get-bb/plugin-sdk/internal/composer-handle";
+import {
+  createComposerHandleBinding,
+  getComposerSubmissionData,
+  subscribeComposerSubmissionData,
+} from "@get-bb/plugin-sdk/internal/composer-handle";
 import {
   composerHandleController,
   listedComposerHandles,
@@ -625,6 +629,20 @@ export function useComposer(): PluginComposerApi {
     getNoComposerSelection,
   );
   const textEffectKey = composerHost?.textEffectKey ?? routeDraft.storageKey;
+  const subscribeSubmissionData = useCallback(
+    (listener: () => void) =>
+      subscribeComposerSubmissionData(textEffectKey, listener),
+    [textEffectKey],
+  );
+  const submissionDataSnapshot = useCallback(
+    () => getComposerSubmissionData(textEffectKey),
+    [textEffectKey],
+  );
+  useSyncExternalStore(
+    subscribeSubmissionData,
+    submissionDataSnapshot,
+    submissionDataSnapshot,
+  );
   useComposerEditorBridge(textEffectKey);
 
   const scope = useFallbackComposerScope(composerHost?.scope);

@@ -224,13 +224,23 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
   );
 });
 
-it("sends a new thread draft with the explicitly selected account from the plus menu", async () => {
+it("shows the chosen draft account before models without submitting the draft", async () => {
   const codex = account({ provider: "codex" });
   const registration = app.composerCustomizations[0]!;
   const popup = registration.experimental_popups![0]!;
+  const Choice = popup.component;
+  const Account = registration.actions![0]!.component;
   expect(registration.scopes).toContain("new-thread");
   const slot = renderSlot(
-    popup,
+    {
+      ...popup,
+      component: () => (
+        <>
+          <Account />
+          <Choice />
+        </>
+      ),
+    },
     {},
     {
       composer: {
@@ -245,28 +255,42 @@ it("sends a new thread draft with the explicitly selected account from the plus 
   fireEvent.click(
     await slot.findByRole("button", { name: new RegExp(codex.label) }),
   );
-  await waitFor(() =>
-    expect(
-      slot.getByRole("button", { name: "Отправить" }).hasAttribute("disabled"),
-    ).toBe(false),
-  );
-  fireEvent.click(slot.getByRole("button", { name: "Отправить" }));
-  await waitFor(() =>
-    expect(slot.inspection.composer.submits).toEqual([
-      { experimental_data: { accountId: codex.id } },
-    ]),
-  );
+  expect(
+    await slot.findByRole("button", { name: `Аккаунт: ${codex.label}` }),
+  ).toBeTruthy();
+  expect(slot.inspection.composer.submits).toEqual([]);
+  expect(slot.inspection.composer.text).toBe("hello");
+  expect(slot.inspection.composer.submissionData).toEqual({
+    accountId: codex.id,
+  });
+  fireEvent.click(slot.getByRole("button", { name: "Авто" }));
+  expect(
+    await slot.findByRole("button", { name: "Аккаунт: Авто" }),
+  ).toBeTruthy();
+  expect(slot.inspection.composer.submissionData).toBeNull();
 });
 
 it.each([
   ["claude", "claude-code"],
   ["antigravity", "acp-antigravity"],
 ] as const)(
-  "hands a Codex draft to a %s account and keeps the original chat binding",
+  "immediately selects a %s account and keeps the original chat binding",
   async (provider, providerId) => {
     const selected = account({ provider });
+    const registration = app.composerCustomizations[0]!;
+    const popup = registration.experimental_popups![0]!;
+    const Choice = popup.component;
+    const Account = registration.actions![0]!.component;
     const slot = renderSlot(
-      app.composerCustomizations[0]!.experimental_popups![0]!,
+      {
+        ...popup,
+        component: () => (
+          <>
+            <Account />
+            <Choice />
+          </>
+        ),
+      },
       {},
       {
         composer: {
@@ -293,14 +317,19 @@ it.each([
     fireEvent.click(
       await slot.findByRole("button", { name: new RegExp(selected.label) }),
     );
-    fireEvent.click(
-      await slot.findByRole("button", { name: "Продолжить в новом чате" }),
-    );
     await waitFor(() =>
-      expect(slot.inspection.composer.submits).toEqual([
-        { experimental_data: { accountId: selected.id } },
-      ]),
+      expect(slot.inspection.composer.selection?.providerId).toBe(providerId),
     );
+    expect(
+      await slot.findByRole("button", { name: `Аккаунт: ${selected.label}` }),
+    ).toBeTruthy();
+    expect(slot.rpcCalls.some((call) => call.method === "thread.choose")).toBe(
+      false,
+    );
+    expect(slot.inspection.composer.submits).toEqual([]);
+    expect(slot.inspection.composer.submissionData).toEqual({
+      accountId: selected.id,
+    });
     expect(slot.inspection.composer.selections).toEqual([{ providerId }]);
   },
 );

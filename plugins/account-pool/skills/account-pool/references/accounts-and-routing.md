@@ -44,6 +44,17 @@ It does not revoke the Google, ChatGPT or Claude session outside the pool.
 API key accounts retain **Remove**. `bb pool account logout <id>` is an alias
 of `account remove` and performs the same local removal.
 
+The composer's account button appears before the model picker. Choosing an
+account immediately selects its provider and reloads that provider's models.
+The chosen account label stays visible after closing the popup. Enter and the
+normal send button use that choice; there is no separate send step in the popup.
+Changing provider clears a pending choice for another provider. In an existing
+thread, choosing another provider prepares the normal new-thread handoff while
+preserving the source thread's saved account. Draft choices last for the browser
+page lifetime; after submission the account is saved on the destination thread.
+The host must have the provider CLI installed. An account login in the pool does
+not install the agent; unavailable providers fail selection explicitly.
+
 Every command accepts `--json` and `--help`. `bb pool --help` lists the
 commands; `bb pool <command> --help` prints that command's arguments, options,
 and rules, including which flags cannot be combined. Unknown commands, unknown

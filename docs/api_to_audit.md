@@ -1,5 +1,24 @@
 # APIs To Audit
 
+## First-party composer submission data
+
+`PluginComposerApi.internal_DO_NOT_USE_submissionData` and
+`internal_DO_NOT_USE_setSubmissionData` are plumbing for the bundled Account
+Pooler only. They associate one plugin-owned JSON value with a composer key.
+Ordinary Enter/send, queue/steer and plugin submit resolve through the same
+submission path in ComposerBox. Explicit submit data takes precedence. A
+successful send clears the captured default only if it has not been replaced;
+failed sends retain it. Popup dismissal does not clear it. Another plugin
+cannot overwrite the owner or clear its value. This uses the existing single
+pluginSubmission dispatch envelope and does not change daemon contracts.
+
+The host and SDK test harness share the storage/resolution implementation.
+The state is in memory for the current page lifetime, rather than persisted
+across browser reloads. Before broadening beyond Account Pooler, audit durable
+draft persistence, multiple simultaneous metadata owners and plugin unload
+cleanup. The API remains internal until those contracts are deliberately
+designed.
+
 Every public plugin API member ships with an `experimental_` prefix and an
 entry here (see [AGENTS.md](../AGENTS.md), "CLI And Plugin API"). Each entry
 summarizes the API, names where its behavior is documented, and lists what

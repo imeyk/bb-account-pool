@@ -471,6 +471,7 @@ export class PoolOperations {
         );
     }
     await this.routing.setThreadChoice(threadId, accountId);
+    this.onAccountsChanged();
     return this.routing.threadChoice(threadId);
   }
 

@@ -3559,6 +3559,7 @@ export function PromptBoxInternal({
                     }
                     onAction={applyPromptAction}
                   />
+                  <contributions.Actions />
                   {executionControls}
                 </div>
               ) : null}
@@ -3573,7 +3574,6 @@ export function PromptBoxInternal({
                 inert={showVoiceActionGroup ? true : undefined}
               >
                 <>
-                  {!showCompactLayout ? <contributions.Actions /> : null}
                   {compactBeforeSend}
                   {!showCompactLayout || showCompactVoiceAction ? (
                     <>

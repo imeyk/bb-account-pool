@@ -192,6 +192,11 @@ import {
   appendComposerDraft,
   appendQuoteToComposerDraft,
   createComposerHandleBinding,
+  getComposerSubmissionData,
+  resolveComposerSubmissionData,
+  clearComposerSubmissionData,
+  setComposerSubmissionData,
+  subscribeComposerSubmissionData,
   reconcileComposerMentions,
   type ComposerHandleTarget,
 } from "../internal/composer-handle.js";
@@ -349,6 +354,8 @@ export interface ComposerLog {
   readonly scope: PluginComposerScope;
   /** Current picker snapshot, or null for a composer without pickers. */
   readonly selection: ComposerSelection | null;
+  /** Pending first-party draft submission payload for this plugin. */
+  readonly submissionData: JsonValue | null;
   /** Latest host-provided attachment count exposed through `useComposerView()`. */
   readonly attachmentCount: number;
   /** Latest host-rendered text effect requested by the plugin. */
@@ -3571,6 +3578,10 @@ export function renderSlot<
     composerVersion += 1;
     for (const listener of composerListeners) listener();
   };
+  const unsubscribeSubmissionData = subscribeComposerSubmissionData(
+    testComposerKey(composerScope),
+    notifyComposerListeners,
+  );
   const commitComposerDraft = (
     nextText: string,
     nextMentions: ComposerMention[],
@@ -3628,6 +3639,9 @@ export function renderSlot<
     },
     get selection() {
       return composerSelection;
+    },
+    get submissionData() {
+      return composerHandle.internal_DO_NOT_USE_submissionData;
     },
     get attachmentCount() {
       return composerAttachmentCount;
@@ -3691,6 +3705,11 @@ export function renderSlot<
     async editorSubmit({ mode, sendAt, pluginSubmission }) {
       const reason = composerBlockedReason();
       if (reason !== null) throw new Error(reason);
+      const key = testComposerKey(composerScope);
+      const pending = getComposerSubmissionData(key);
+      pluginSubmission = resolveComposerSubmissionData(key, {
+        pluginSubmission,
+      }).pluginSubmission;
       composerLog.submits.push({
         ...(mode === "enter" ? {} : { experimental_mode: mode }),
         ...(sendAt === undefined ? {} : { sendAt }),
@@ -3699,6 +3718,7 @@ export function renderSlot<
           : { experimental_data: pluginSubmission.data }),
       });
       commitComposerDraft("", []);
+      clearComposerSubmissionData(key, pending ?? undefined);
       for (const listener of submissionListeners) listener();
     },
     insertAtCursor(value, block) {
@@ -3888,6 +3908,12 @@ export function renderSlot<
   const releaseComposerOwnership = (): void => {
     if (!composerOwnership.active) return;
     composerOwnership.active = false;
+    unsubscribeSubmissionData();
+    setComposerSubmissionData(
+      testComposerKey(composerScope),
+      composerPluginId,
+      null,
+    );
     composerLog.textEffect = null;
     composerLog.inputLocked = false;
   };

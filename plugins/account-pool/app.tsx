@@ -10,11 +10,17 @@ const ComposerChoice = experimental_lazy(() =>
     default: module.ComposerChoice,
   })),
 );
+const ComposerAccount = experimental_lazy(() =>
+  import("./settings-section.js").then((module) => ({
+    default: module.ComposerAccount,
+  })),
+);
 
 export default definePluginApp((app) => {
   app.composer.customize({
     id: "codex-account",
     scopes: ["thread", "new-thread"],
+    actions: [{ id: "selected-account", component: ComposerAccount }],
     experimental_popups: [
       {
         id: "account-choice",

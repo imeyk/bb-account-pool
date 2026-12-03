@@ -63,6 +63,11 @@ import {
   type PromptDraftState,
 } from "@bb/client-core";
 import type { ComposerSubmitOptions } from "@get-bb/plugin-sdk/app";
+import {
+  getComposerSubmissionData,
+  setComposerSubmissionData,
+} from "@get-bb/plugin-sdk/internal/composer-handle";
+import { notifyComposerSubmitted } from "@/lib/composer-submissions";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import {
   PaneContext,
@@ -1764,6 +1769,9 @@ describe("ComposerBox controlled value sync", () => {
 
 describe("ComposerBox programmatic submit", () => {
   const COMBINED_SEND_AT = Date.now() + 60 * 60 * 1000;
+  afterEach(() =>
+    setComposerSubmissionData("promptbox-submit-test", "submitter", null),
+  );
 
   function renderThreadComposerWithSubmitter({
     swapSubmitActions,
@@ -1801,6 +1809,16 @@ describe("ComposerBox programmatic submit", () => {
       return (
         <>
           {submitButton("Plugin submit", "enter")}
+          <button
+            type="button"
+            onClick={() =>
+              composer.internal_DO_NOT_USE_setSubmissionData({
+                accountId: "manual",
+              })
+            }
+          >
+            Choose manual account
+          </button>
           {submitButton("Plugin queue", "queue", {
             experimental_mode: "queue-if-active",
           })}
@@ -1859,6 +1877,72 @@ describe("ComposerBox programmatic submit", () => {
     );
     return { send, steer, submitted, rejected };
   }
+
+  it.each(["enter", "plugin"] as const)(
+    "carries a selected account through %s submission and clears it after success",
+    async (kind) => {
+      const send = vi.fn(async () =>
+        notifyComposerSubmitted({ kind: "thread", threadId: "thread-1" }),
+      );
+      renderThreadComposerWithSubmitter({
+        swapSubmitActions: false,
+        running: false,
+        send,
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Choose manual account" }),
+      );
+      if (kind === "enter")
+        fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+      else
+        fireEvent.click(screen.getByRole("button", { name: "Plugin submit" }));
+      await waitFor(() =>
+        expect(send).toHaveBeenCalledWith({
+          pluginSubmission: {
+            pluginId: "submitter",
+            data: { accountId: "manual" },
+          },
+        }),
+      );
+      await waitFor(() =>
+        expect(getComposerSubmissionData("promptbox-submit-test")).toBeNull(),
+      );
+    },
+  );
+
+  it("preserves the selected account when a send rejects", async () => {
+    const send = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const { rejected } = renderThreadComposerWithSubmitter({
+      swapSubmitActions: false,
+      running: false,
+      send,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose manual account" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Plugin submit" }));
+    await waitFor(() => expect(rejected).toEqual(["offline"]));
+    expect(getComposerSubmissionData("promptbox-submit-test")?.data).toEqual({
+      accountId: "manual",
+    });
+  });
+
+  it("preserves the selected account when a send resolves without acceptance", async () => {
+    const { submitted } = renderThreadComposerWithSubmitter({
+      swapSubmitActions: false,
+      running: false,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose manual account" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Plugin submit" }));
+    await waitFor(() => expect(submitted).toEqual(["enter"]));
+    expect(getComposerSubmissionData("promptbox-submit-test")?.data).toEqual({
+      accountId: "manual",
+    });
+  });
 
   it("runs Enter's action without an action and the chosen one with it", async () => {
     const { send, steer, submitted } = renderThreadComposerWithSubmitter({
