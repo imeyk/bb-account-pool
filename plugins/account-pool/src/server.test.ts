@@ -1935,7 +1935,7 @@ describe("Account Pool plugin", () => {
         ).accepting,
       ).toBe(true);
     });
-    expect(await resolveToken(reloaded)).toBe(machineToken);
+    expect(await resolveToken(reloaded)).toBe(`${machineToken}.thread-one`);
     const response = await reloaded.harness.behavior.fetchHttp(
       "POST",
       "/v1/messages",
