@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import type { useSdk } from "@get-bb/plugin-sdk/app";
 import type {
   AccountPoolConfig,
   AccountSummary,
@@ -374,6 +375,191 @@ describe("Account Pool parent banner", () => {
 });
 
 describe("Account Pool settings", () => {
+  it("shows only measured values after the last pooled request is available", async () => {
+    const latest = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        sentAt: 1_800_000_000_000,
+        status: 200,
+        values: {
+          originator: "codex_exec",
+          "User-Agent":
+            "codex_exec/0.172.0 (Ubuntu 24.4.0; x86_64) unknown (codex_exec; 0.172.0)",
+        },
+      })
+      .mockResolvedValueOnce({
+        sentAt: 1_800_000_001_000,
+        status: 200,
+        values: { originator: null, "User-Agent": null },
+      });
+    const slot = render([account({ provider: "codex" })], {
+      "request.latest": latest,
+    });
+    expect(latest).not.toHaveBeenCalled();
+    fireEvent.click(
+      await slot.findByRole("button", { name: "Параметры запроса Codex" }),
+    );
+    expect(
+      await slot.findByText(/Измеренного запроса через этот пул ещё нет/),
+    ).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Обновить" }));
+    expect(await slot.findByText(/^codex_exec\/0\.172\.0/)).toBeTruthy();
+    expect(
+      slot.getByText(/Последний запрос через этот пул.*HTTP 200/),
+    ).toBeTruthy();
+    expect(slot.queryByText("<ID сессии Codex>")).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Обновить" }));
+    expect(
+      await slot.findByText(/Значение по умолчанию HTTP-клиента пула/),
+    ).toBeTruthy();
+    expect(slot.getByText("Не задано в запросе пула")).toBeTruthy();
+  });
+
+  it("opens the global branding switch in Advanced and preserves unrelated settings", async () => {
+    const system: Awaited<
+      ReturnType<ReturnType<typeof useSdk>["system"]["config"]>
+    > = {
+      serverId: "server-test",
+      routes: [],
+      serverAccess: {
+        providers: [],
+        effectiveUrl: null,
+        urlSource: null,
+        localNetwork: {
+          bindHost: "127.0.0.1",
+          addresses: [],
+          listenerError: null,
+        },
+      },
+      generalSettings: {
+        showKeyboardHints: true,
+        steerActiveThreadOnEnter: true,
+        terminalCopyOnSelect: true,
+        confirmThreadArchive: true,
+        confirmDesktopQuit: true,
+        showDiagnosticEvents: false,
+        keepHistoryAfterContextClear: false,
+        summarizeShellCommands: true,
+        resumeThreadsAfterRestart: false,
+        providerOrder: [],
+        defaultProviderId: null,
+        providerCompletedTurnDisplay: {},
+        streamerMode: false,
+        omitProviderClientBranding: true,
+        allowFastServiceTier: true,
+        telemetryEnabled: true,
+        managedBranchPrefix: "bb/",
+        idleProviderSessionTimeoutMinutes: 30,
+        machineServerUrl: null,
+        machineGitCredentialsEnabled: true,
+        serverAccessOrder: [],
+        localNetworkEnabled: false,
+        onboardingCompletedAt: null,
+        earlyAdopter: false,
+      },
+      keybindings: [],
+      defaultKeybindings: [],
+      keybindingOverrides: [],
+      experiments: {
+        compactExpiredCache: false,
+        serverMove: false,
+        performanceDiagnostics: false,
+        pluginUpdates: false,
+        serverRoutes: false,
+      },
+      performanceDiagnosticsAvailable: false,
+      appearance: {
+        themeId: "default",
+        customCss: null,
+        faviconColor: "default",
+        resolvedCodeTheme: { dark: "default", light: "default", files: {} },
+      },
+      customThemes: [],
+      pluginThemes: [],
+      featureFlags: {
+        placeholder: false,
+        initiatorTelemetry: true,
+        timelineWindowEventBudget: 1500,
+      },
+      hostDaemonPort: null,
+      localHelperPorts: [],
+      serverUrl: "http://localhost:38886",
+      primaryHostId: null,
+      primaryHostPlatform: null,
+      voiceTranscriptionEnabled: false,
+      dataDir: "/tmp/bb-test",
+    };
+    const update = vi.fn(async () => ({
+      ...system.generalSettings,
+      omitProviderClientBranding: false,
+    }));
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        sdk: {
+          system: { config: async () => system, updateGeneralSettings: update },
+        },
+        rpc: { "status.get": () => status([]), "config.get": () => config() },
+      },
+    );
+    const name = "Не передавать имя BB";
+    for (const provider of ["Claude", "Codex", "Antigravity"]) {
+      const trigger = await slot.findByRole("button", {
+        name: `Параметры запроса ${provider}`,
+      });
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    }
+    expect(slot.queryByText("originator")).toBeNull();
+    for (const provider of ["Claude", "Codex", "Antigravity"]) {
+      fireEvent.click(
+        slot.getByRole("button", {
+          name: `Параметры запроса ${provider}`,
+        }),
+      );
+    }
+    expect(
+      await slot.findByText(/Для старого клиента пул опускает originator/),
+    ).toBeTruthy();
+    expect(slot.getByText(/claude-cli.*sdk-ts/)).toBeTruthy();
+    expect(slot.getByText("<ID выбранного аккаунта ChatGPT>")).toBeTruthy();
+    expect(slot.getByText("2023-06-01")).toBeTruthy();
+    expect(slot.getByText("x-stainless-runtime-version")).toBeTruthy();
+    expect(slot.getByText("system: cc_entrypoint")).toBeTruthy();
+    expect(slot.getByText("sdk-ts")).toBeTruthy();
+    expect(slot.getByText("metadata.user_id")).toBeTruthy();
+    expect(slot.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
+    expect(slot.getByText("Не передаётся")).toBeTruthy();
+    expect(
+      slot.getByText("Заголовки к Google при личном входе не измерены."),
+    ).toBeTruthy();
+    expect(slot.getByText(/antigravity\/.*auth_method=gateway/)).toBeTruthy();
+    expect(slot.getByText("X-Goog-Api-Client")).toBeTruthy();
+    expect(slot.queryByRole("switch", { name })).toBeNull();
+    fireEvent.click(await slot.findByText("Advanced"));
+    expect(
+      slot.getAllByText(/Параметры показаны для новых сессий/),
+    ).toHaveLength(1);
+    const control = await slot.findByRole("switch", { name });
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("true"),
+    );
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(slot.getByText("bb")).toBeTruthy();
+    expect(slot.getByText(/bb\/<версия CLI>/)).toBeTruthy();
+    expect(slot.getByText(/claude-cli.*sdk-cli/)).toBeTruthy();
+    expect(slot.getByText("sdk-cli")).toBeTruthy();
+    expect(slot.getByText('name="bb", version="1.0.0"')).toBeTruthy();
+    expect(update).toHaveBeenCalledWith({
+      ...system.generalSettings,
+      omitProviderClientBranding: false,
+    });
+  });
+
   it("renders cached accounts as refreshing until live status arrives, then caches it", async () => {
     window.localStorage.setItem(
       STATUS_CACHE_KEY,

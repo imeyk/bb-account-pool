@@ -83,6 +83,7 @@ import type {
   ProxyExit,
 } from "./src/contracts.js";
 import type { accountPoolRpcContract } from "./src/rpc.js";
+import type { RequestFingerprint } from "./src/request-fingerprint.js";
 import type { OAuthLoginStart } from "./src/oauth-login.js";
 import type { CodexDeviceLoginStart } from "./src/codex-device-login.js";
 import countryFlagImages from "./src/flags/countries.json";
@@ -343,11 +344,13 @@ function ProviderLabel({
 function SettingsSection({
   title,
   description,
+  fingerprint,
   action,
   children,
 }: {
   title: ReactNode;
   description: string;
+  fingerprint: ReactNode;
   action: ReactNode;
   children: ReactNode;
 }) {
@@ -362,7 +365,268 @@ function SettingsSection({
         </div>
         <div className="shrink-0 self-start">{action}</div>
       </div>
+      {fingerprint}
       <div className="border-t border-border">{children}</div>
+    </section>
+  );
+}
+
+function ProviderRequestFingerprint({
+  provider,
+  title,
+  omit,
+  usesLocalPool,
+}: {
+  provider: PoolProvider;
+  title: string;
+  omit: boolean | null;
+  usesLocalPool: boolean;
+}) {
+  const codexName = omit === null ? null : omit ? "codex_exec" : "bb";
+  const claudeMode =
+    omit === null ? "<режим SDK>" : omit ? "sdk-ts" : "sdk-cli";
+  const cliVersion = "<версия CLI>";
+  const rows: readonly (readonly [string, string])[] =
+    provider === "codex"
+      ? [
+          [
+            "originator",
+            omit === true
+              ? usesLocalPool
+                ? "codex_exec. Для старого клиента пул опускает originator."
+                : "codex_exec (app-server-client, если версия CLI недоступна)"
+              : (codexName ?? "<имя клиента>"),
+          ],
+          [
+            "User-Agent",
+            codexName === null
+              ? "<имя клиента>/<версия CLI> <система> <терминал>"
+              : `${codexName}/${cliVersion} (<ОС>; <архитектура>) <терминал> (${codexName}; ${omit ? cliVersion : "1.0.0"})`,
+          ],
+          ["session-id", "<ID сессии Codex>"],
+          ["thread-id", "<ID диалога Codex>"],
+          ["content-encoding", "zstd для сжатого запроса, иначе отсутствует"],
+          [
+            "x-codex-turn-metadata",
+            "JSON с ID установки, сессии и хода, моделью, уровнем рассуждений и параметрами запуска",
+          ],
+          [
+            "x-codex-window-id",
+            "<ID сессии>:<номер окна>, например <ID сессии>:0",
+          ],
+          [
+            "client_metadata",
+            "Объект с session_id, thread_id, turn_id, root_turn_id и метаданными установки, окна и хода",
+          ],
+          ["prompt_cache_key", "<ID сессии> в проверенной новой сессии"],
+          ...(usesLocalPool
+            ? ([
+                ["chatgpt-account-id", "<ID выбранного аккаунта ChatGPT>"],
+              ] as const)
+            : []),
+        ]
+      : [
+          ["originator", "Отсутствует"],
+          [
+            "User-Agent",
+            `claude-cli/${cliVersion} (external, ${claudeMode}, agent-sdk/<версия SDK>)`,
+          ],
+          ["x-app", "cli"],
+          ["anthropic-version", "2023-06-01"],
+          [
+            "anthropic-beta",
+            "<список включённых возможностей>, например claude-code-20250219, interleaved-thinking-2025-05-14",
+          ],
+          ["anthropic-dangerous-direct-browser-access", "true"],
+          ["x-stainless-os", "<ОС>, например Linux"],
+          ["x-stainless-arch", "<архитектура>, например x64"],
+          ["x-stainless-lang", "js"],
+          [
+            "x-stainless-package-version",
+            "<версия HTTP SDK>, например 0.128.0",
+          ],
+          ["x-stainless-runtime", "node"],
+          [
+            "x-stainless-runtime-version",
+            "<версия Node.js>, например v26.12.1",
+          ],
+          ["x-stainless-retry-count", "<номер попытки>, начиная с 0"],
+          ["x-stainless-timeout", "<тайм-аут в секундах>, например 600"],
+          ["system: cc_entrypoint", claudeMode],
+          [
+            "metadata.user_id",
+            `JSON-строка с device_id, account_uuid и session_id${usesLocalPool ? ". Пул может заменить account_uuid" : ""}`,
+          ],
+        ];
+  return (
+    <RequestDetails provider={title}>
+      {usesLocalPool ? (
+        <ObservedRequestFields provider={provider} title={title} rows={rows} />
+      ) : (
+        <RequestFieldList label={`Значения параметров ${title}`} rows={rows} />
+      )}
+    </RequestDetails>
+  );
+}
+
+function ObservedRequestFields({
+  provider,
+  title,
+  rows,
+}: {
+  provider: PoolProvider;
+  title: string;
+  rows: readonly (readonly [string, string])[];
+}) {
+  const rpc = useRpc<typeof accountPoolRpcContract>();
+  const [snapshot, setSnapshot] = useState<RequestFingerprint | null>();
+  const [revision, setRevision] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void rpc.call("request.latest", provider).then(
+      (next) => {
+        if (!active) return;
+        setSnapshot(next);
+        setFailed(false);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [provider, revision, rpc]);
+  const displayedRows =
+    snapshot == null
+      ? rows
+      : rows.map(
+          ([name]) =>
+            [
+              name,
+              Object.hasOwn(snapshot.values, name)
+                ? (snapshot.values[name] ??
+                  (name === "User-Agent"
+                    ? "Значение по умолчанию HTTP-клиента пула. На этом этапе оно ещё не задано."
+                    : "Не задано в запросе пула"))
+                : "Не снято",
+            ] as const,
+        );
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+        <p role="status">
+          {failed
+            ? "Не удалось обновить данные запроса."
+            : snapshot === undefined
+              ? "Загрузка данных запроса."
+              : snapshot === null
+                ? "Пока показаны шаблоны. Измеренного запроса через этот пул ещё нет."
+                : `Последний запрос через этот пул, ${new Date(snapshot.sentAt).toLocaleString("ru")}, HTTP ${snapshot.status}`}
+        </p>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setRevision((value) => value + 1)}
+        >
+          Обновить
+        </Button>
+      </div>
+      <RequestFieldList
+        label={`Значения параметров ${title}`}
+        rows={displayedRows}
+      />
+    </>
+  );
+}
+
+function RequestDetails({
+  provider,
+  children,
+}: {
+  provider: string;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible className="rounded-lg border border-border px-3">
+      <CollapsibleTrigger
+        aria-label={`Параметры запроса ${provider}`}
+        className="group flex w-full items-center gap-2 py-2 text-start text-xs font-medium text-foreground"
+      >
+        <Icon
+          name="ChevronRight"
+          className="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+        />
+        Параметры запроса
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-t border-border pb-2 text-xs leading-snug text-muted-foreground">
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function RequestFieldList({
+  label,
+  rows,
+}: {
+  label: string;
+  rows: readonly (readonly [string, string])[];
+}) {
+  return (
+    <dl aria-label={label} className="divide-y divide-border">
+      {rows.map(([name, value]) => (
+        <div
+          key={name}
+          className="grid gap-0.5 py-1.5 @min-[40rem]/pool-section:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] @min-[40rem]/pool-section:gap-3"
+        >
+          <dt className="min-w-0 break-words font-mono font-medium text-subtle-foreground">
+            {name}
+          </dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function AntigravityRequestFingerprint({ omit }: { omit: boolean | null }) {
+  const clientInfo =
+    omit === null
+      ? "Зависит от настройки «Не передавать имя BB»"
+      : omit
+        ? "Не передаётся"
+        : 'name="bb", version="1.0.0"';
+  return (
+    <section className="@container/pool-section space-y-2">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">Antigravity</h2>
+        <p className="mt-0.5 text-xs leading-snug text-subtle-foreground/75">
+          При подключении через ACP. Маршрутизация через Account Pooler
+          недоступна.
+        </p>
+      </div>
+      <RequestDetails provider="Antigravity">
+        <RequestFieldList
+          label="Локальное подключение Antigravity"
+          rows={[["ACP clientInfo", clientInfo]]}
+        />
+        <p>Заголовки к Google при личном входе не измерены.</p>
+        <RequestFieldList
+          label="Корпоративный шлюз Antigravity"
+          rows={[
+            [
+              "User-Agent в корпоративном шлюзе",
+              "antigravity/<версия> (aidev_client; auth_method=gateway)",
+            ],
+            [
+              "X-Goog-Api-Client",
+              "<идентификаторы клиента и SDK>. Точный формат не опубликован.",
+            ],
+          ]}
+        />
+      </RequestDetails>
     </section>
   );
 }
@@ -1219,9 +1483,73 @@ function ConfigFieldRow({
   );
 }
 
+function useProviderBrandingSetting() {
+  const sdk = useSdk();
+  const [omit, setOmit] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const { generalSettings } = await sdk.system.config();
+        if (active) setOmit(generalSettings.omitProviderClientBranding ?? null);
+      } catch (cause) {
+        if (active) setError(errorText(cause));
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [sdk]);
+  async function save(enabled: boolean) {
+    setSaving(true);
+    setError(null);
+    try {
+      const { generalSettings } = await sdk.system.config();
+      const updated = await sdk.system.updateGeneralSettings({
+        ...generalSettings,
+        omitProviderClientBranding: enabled,
+      });
+      setOmit(updated.omitProviderClientBranding);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return { omit, saving, error, save };
+}
+
+function ProviderBrandingSetting({
+  omit,
+  saving,
+  error,
+  save,
+}: ReturnType<typeof useProviderBrandingSetting>) {
+  return (
+    <ConfigFieldRow
+      label="Не передавать имя BB"
+      description="Убирает необязательное имя BB. Для запросов Codex через этот пул настройка действует и в открытых диалогах. Если в заголовке указано старое имя клиента, пул опускает заголовок. HTTP-клиент может добавить свой User-Agent."
+      error={error}
+    >
+      <div className="flex justify-end">
+        <Switch
+          aria-label="Не передавать имя BB"
+          checked={omit === true}
+          disabled={omit === null || saving}
+          onCheckedChange={(enabled) => void save(enabled)}
+        />
+      </div>
+    </ConfigFieldRow>
+  );
+}
+
 export function AccountPoolSettings() {
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const navigate = useBbNavigate();
+  const branding = useProviderBrandingSetting();
   const [status, setStatus] = useState<PoolStatus | null>(readCachedStatus);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -1657,6 +1985,10 @@ export function AccountPoolSettings() {
           </div>
         ) : null}
         {PROVIDERS.map((provider) => {
+          const routing = switchValue(
+            `routing-${provider.id}`,
+            status?.routing[provider.id] ?? true,
+          );
           const serverAccounts = accounts.filter(
             (account) => account.provider === provider.id,
           );
@@ -1679,13 +2011,18 @@ export function AccountPoolSettings() {
                 <ProviderLabel provider={provider.id} title={provider.title} />
               }
               description={provider.description}
+              fingerprint={
+                <ProviderRequestFingerprint
+                  provider={provider.id}
+                  title={provider.title}
+                  omit={branding.omit}
+                  usesLocalPool={status !== null && routing && !proxying}
+                />
+              }
               action={
                 <div className="flex items-center gap-2">
                   <Switch
-                    checked={switchValue(
-                      `routing-${provider.id}`,
-                      status?.routing[provider.id] ?? true,
-                    )}
+                    checked={routing}
                     aria-label={`Route ${provider.title} threads`}
                     onCheckedChange={(enabled) =>
                       void run(
@@ -1770,6 +2107,14 @@ export function AccountPoolSettings() {
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="divide-y divide-border border-t border-border">
+              <p className="py-2.5 text-xs text-muted-foreground">
+                Параметры показаны для новых сессий. Значения в угловых скобках
+                зависят от машины, версии клиента, аккаунта или запроса.
+                Инструкции и инструменты BB могут оставаться в контексте. Для
+                запросов через этот пул можно посмотреть последнее измерение.
+                Идентификаторы сокращены, учётные данные и тексты сообщений не
+                сохраняются.
+              </p>
               <ConfigFieldRow
                 label="Режим ротации"
                 description="Как выбирать аккаунт в режиме Авто для новых диалогов Codex и Claude. Текущий диалог сохраняет привязку к аккаунту."
@@ -1805,6 +2150,7 @@ export function AccountPoolSettings() {
                   </SelectContent>
                 </Select>
               </ConfigFieldRow>
+              <ProviderBrandingSetting {...branding} />
               <ConfigFieldRow
                 label="Anthropic upstream base URL"
                 description="QA override for Anthropic traffic."
@@ -1914,6 +2260,7 @@ export function AccountPoolSettings() {
           </CollapsibleContent>
         </Collapsible>
       </div>
+      <AntigravityRequestFingerprint omit={branding.omit} />
       <Dialog
         open={dialog !== null}
         onOpenChange={(open) => {

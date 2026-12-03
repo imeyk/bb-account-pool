@@ -33,6 +33,11 @@ import {
 import type { PoolOperations } from "./operations.js";
 import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
+import {
+  requestFingerprintSchema,
+  type RequestFingerprint,
+} from "./request-fingerprint.js";
+import type { PoolProvider } from "./contracts.js";
 
 export const accountPoolRpcContract = defineRpcContract({
   "thread.choice": {
@@ -139,6 +144,10 @@ export const accountPoolRpcContract = defineRpcContract({
     input: z.null(),
     output: statusSchema,
   },
+  "request.latest": {
+    input: z.enum(["claude", "codex"]),
+    output: requestFingerprintSchema.nullable(),
+  },
   "status.routedThreads": {
     input: z.null(),
     output: routedThreadStatusListSchema,
@@ -158,6 +167,7 @@ export function createRpcHandlers(
   login: ClaudeOAuthLogin,
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
+  latestRequest: (provider: PoolProvider) => RequestFingerprint | null,
 ): PluginRpcHandlers<typeof accountPoolRpcContract> {
   return {
     "thread.choice": ({ threadId }) => operations.threadChoice(threadId),
@@ -209,6 +219,7 @@ export function createRpcHandlers(
       cancelled: codexLogin.cancel(input),
     }),
     "status.get": () => operations.status(),
+    "request.latest": latestRequest,
     "status.routedThreads": () => operations.routedThreadsWithoutLocalLogin(),
     "token.rotate": ({ machine }) => operations.rotateToken(machine),
     "bypass.set": ({ threadId, bypassed }) =>

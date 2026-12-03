@@ -35,6 +35,11 @@ import {
 import { createHub } from "./hub.js";
 import { PoolOperations } from "./operations.js";
 import { accountPoolRpcContract, createRpcHandlers } from "./rpc.js";
+import {
+  captureRequestFingerprint,
+  isModelRequest,
+  type RequestFingerprint,
+} from "./request-fingerprint.js";
 import { ClaudeOAuthLogin } from "./oauth-login.js";
 import { CodexDeviceLogin } from "./codex-device-login.js";
 import {
@@ -170,11 +175,61 @@ export function createAccountPoolPlugin(
       options.fetchVia ??
       ((proxy: string | null) =>
         proxy === null ? upstreamFetch : transport.fetchVia(proxy));
+    let requestSequence = 0;
+    const latestRequests = new Map<
+      PoolProvider,
+      { sequence: number; snapshot: RequestFingerprint }
+    >();
     const fetchFor = async (account: Account, requireProxy = false) => {
       const proxy = await accounts.readAccountProxy(account.id);
       if (requireProxy && proxy === null)
         throw new AccountProxyUnreadableError(account.id);
-      return fetchVia(proxy);
+      const send = fetchVia(proxy);
+      const sendForAccount: typeof fetch = async (input, init) => {
+        const headers = new Headers(
+          init?.headers ??
+            (input instanceof Request ? input.headers : undefined),
+        );
+        const originator = headers.get("originator")?.toLowerCase();
+        const userAgent = headers.get("user-agent") ?? "";
+        const codex = account.provider === "codex";
+        const brandedOriginator =
+          originator === "bb" || (codex && originator === "app-server-client");
+        const brandedAgent =
+          /^bb(?:[-/\s]|$)/i.test(userAgent) ||
+          (codex &&
+            /(?:^app-server-client(?:[\s/]|$)|\(\s*(?:bb|app-server-client)\s*;)/i.test(
+              userAgent,
+            ));
+        const omitBranding =
+          (brandedOriginator || brandedAgent) &&
+          (await bb.sdk.system.config()).generalSettings
+            .omitProviderClientBranding;
+        if (omitBranding) {
+          if (brandedOriginator) headers.delete("originator");
+          if (brandedAgent) headers.delete("user-agent");
+        }
+        const outbound = omitBranding ? { ...init, headers } : init;
+        if (!isModelRequest(account.provider, input, outbound))
+          return send(input, outbound);
+        const sequence = ++requestSequence;
+        const sentAt = now();
+        const response = await send(input, outbound);
+        if (sequence > (latestRequests.get(account.provider)?.sequence ?? 0)) {
+          latestRequests.set(account.provider, {
+            sequence,
+            snapshot: captureRequestFingerprint(
+              account.provider,
+              headers,
+              outbound?.body,
+              sentAt,
+              response.status,
+            ),
+          });
+        }
+        return response;
+      };
+      return sendForAccount;
     };
     const hub = createHub({
       accounts,
@@ -326,7 +381,13 @@ export function createAccountPoolPlugin(
     registerUsageSource(bb, hub);
     bb.rpc.register(
       accountPoolRpcContract,
-      createRpcHandlers(operations, login, codexLogin, config),
+      createRpcHandlers(
+        operations,
+        login,
+        codexLogin,
+        config,
+        (provider) => latestRequests.get(provider)?.snapshot ?? null,
+      ),
     );
     registerPoolCli(bb, operations, login, codexLogin, config);
     bb.experimental_hooks.on("message.dispatch", async (context) => {

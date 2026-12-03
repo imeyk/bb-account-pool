@@ -26,7 +26,7 @@ Use your own permitted accounts. Routing, storage, and CLI are experimental.
 
 ## For agents
 
-`bb pool account add|login|list|remove|enable|disable|priority|proxy|reorder`, `bb pool status`, `bb pool routing <claude|codex> [--off]`, `bb pool config`, `bb pool config set`, `bb pool parent [proxy|isolate]`, `bb pool token rotate`, and `bb pool bypass <thread-id>`. Every command takes `--json` and `--help`; `bb pool --help` lists the commands and `bb pool <command> --help` prints its arguments, options, and rules.
+Use `bb pool --help` for account, routing, configuration and parent-pool commands. Each command supports `--help` and `--json`.
 
 ## Automatic retries
 

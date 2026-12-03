@@ -14,6 +14,7 @@ import net from "node:net";
 import path from "node:path";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { zstdCompressSync } from "node:zlib";
 import {
   createFakePluginHost,
   makeMessageDispatchHookContext,
@@ -66,7 +67,7 @@ interface Fixture {
 const cleanups: Array<() => Promise<void>> = [];
 const NEW_ACCOUNT = { kind: "add", label: null, priority: 100 } as const;
 
-function sdkStubs() {
+function sdkStubs(omitProviderClientBranding = false) {
   return {
     hosts: {
       list: async () => [
@@ -93,6 +94,7 @@ function sdkStubs() {
       },
     },
     system: {
+      config: async () => ({ generalSettings: { omitProviderClientBranding } }),
       providerStates: async () => ({ providers: [] }),
     },
     plugins: {
@@ -308,6 +310,7 @@ async function addExistingAccount(
 
 async function createFixture(args: {
   upstreamUrl: string;
+  omitProviderClientBranding?: boolean;
   options?: FixtureOptions;
   provider?: "claude" | "codex";
   source?: "api-key" | "oauth";
@@ -319,7 +322,7 @@ async function createFixture(args: {
   const host = createFakePluginHost({
     pluginId: "account-pool",
     dataDir,
-    sdk: sdkStubs(),
+    sdk: sdkStubs(args.omitProviderClientBranding),
   });
   await host.bb.storage.kv.set("config", {
     anthropicUpstreamBaseUrl: args.upstreamUrl,
@@ -377,9 +380,11 @@ async function createOAuthRequestFixture(
   provider: "claude" | "codex",
   upstreamFetch: typeof fetch,
   now: () => number,
+  omitProviderClientBranding = false,
 ): Promise<Fixture> {
   return createFixture({
     upstreamUrl: "https://upstream.example",
+    omitProviderClientBranding,
     provider,
     source: "oauth",
     options: {
@@ -407,6 +412,203 @@ async function createOAuthRequestFixture(
     },
   });
 }
+
+it.each([false, true])(
+  "applies the global client branding preference (%s) to pooled Codex requests",
+  async (omit) => {
+    const received: Headers[] = [];
+    const fixture = await createOAuthRequestFixture(
+      "codex",
+      async (input, init) => {
+        received.push(new Request(input, init).headers);
+        return Response.json({ data: [] });
+      },
+      Date.now,
+      omit,
+    );
+    const response = await fixture.host.harness.behavior.fetchHttp(
+      "POST",
+      "/v1/images/generations",
+      {
+        headers: {
+          "content-type": "application/json",
+          "x-bb-account-pool-token": fixture.key,
+          originator: "bb",
+          "user-agent": "bb-host-daemon",
+        },
+        body: JSON.stringify({ prompt: "test" }),
+      },
+    );
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(received[0]?.get("originator")).toBe(omit ? null : "bb");
+    expect(received[0]?.get("user-agent")).toBe(omit ? null : "bb-host-daemon");
+    expect(received[0]?.get("authorization")).toBe("Bearer oauth-old");
+    const getLatest = () =>
+      fixture.host.harness.behavior.callRpc("request.latest", "codex");
+    expect(await getLatest()).toBeNull();
+    const sessionId = "01111111-1111-4111-8111-111111111111";
+    const payload = JSON.stringify({
+      model: "gpt-6.2-sol",
+      input: "private fixture prompt",
+      prompt_cache_key: sessionId,
+      client_metadata: { session_id: sessionId, thread_id: sessionId },
+    });
+    const modelBody = omit
+      ? new Uint8Array(zstdCompressSync(payload))
+      : payload;
+    const modelResponse = await fixture.host.harness.behavior.fetchHttp(
+      "POST",
+      "/v1/responses",
+      {
+        headers: {
+          "content-type": "application/json",
+          "x-bb-account-pool-token": fixture.key,
+          originator: "bb",
+          "user-agent": "bb-host-daemon",
+          "session-id": sessionId,
+          ...(omit ? { "content-encoding": "zstd" } : {}),
+        },
+        body: modelBody,
+      },
+    );
+    expect(modelResponse.status).toBe(200);
+    await modelResponse.text();
+    const latest = await getLatest();
+    expect(latest).toMatchObject({
+      status: 200,
+      values: {
+        originator: omit ? null : "bb",
+        "User-Agent": omit ? null : "bb-host-daemon",
+        "session-id": "…11111111",
+        "content-encoding": omit ? "zstd" : null,
+        prompt_cache_key: "…11111111",
+        client_metadata: expect.stringContaining('"session_id":"…11111111"'),
+      },
+    });
+    expect(received[1]?.get("content-encoding")).toBe(omit ? "zstd" : null);
+    const serialized = JSON.stringify(latest);
+    for (const hidden of [
+      "private fixture prompt",
+      "oauth-old",
+      sessionId,
+      fixture.key,
+    ])
+      expect(serialized).not.toContain(hidden);
+  },
+);
+
+it.each([true, false])(
+  "applies the current branding preference (%s) to legacy clients at the HTTP receiver",
+  async (omit) => {
+    const received: http.IncomingHttpHeaders[] = [];
+    const upstream = await startUpstream((request, response) => {
+      received.push(request.headers);
+      response.end("{}");
+    });
+    cleanups.push(upstream.close);
+    const fixture = await createOAuthRequestFixture(
+      "codex",
+      (_input, init) => fetch(upstream.url, init),
+      Date.now,
+      omit,
+    );
+    await (await fetch(upstream.url)).text();
+    const transportAgent = received[0]?.["user-agent"];
+    const legacy = "app-server-client";
+    const legacyAgent =
+      legacy + "/0.172.0 (Ubuntu; x86_64) unknown (" + legacy + "; 1.0.0)";
+    const currentAgent =
+      "codex_exec/0.180.1 (Linux; x86_64) unknown (codex_exec; 0.180.1)";
+    const mixedAgent =
+      "codex/0.172.0 (Ubuntu; x86_64) unknown (app-server-client; 1.0.0)";
+    for (const [origin, agent, omitOrigin, omitAgent] of [
+      [legacy, legacyAgent, true, true],
+      ["codex_exec", mixedAgent, false, true],
+      [legacy, currentAgent, true, false],
+      ["codex_exec", currentAgent, false, false],
+      ["app-server-client-tools", "app-server-client-tools/2.0", false, false],
+    ] as const) {
+      const reply = await fixture.host.harness.behavior.fetchHttp(
+        "POST",
+        "/v1/responses",
+        {
+          headers: {
+            "x-bb-account-pool-token": fixture.key,
+            "content-type": "application/json",
+            originator: origin,
+            "user-agent": agent,
+            "session-id": "same-session",
+          },
+          body: JSON.stringify({ model: "gpt-6.2-sol", input: "test" }),
+        },
+      );
+      expect(reply.status).toBe(200);
+      await reply.text();
+      const wire = received.at(-1);
+      expect(wire?.originator).toBe(omit && omitOrigin ? undefined : origin);
+      expect(wire?.["user-agent"]).toBe(
+        omit && omitAgent ? transportAgent : agent,
+      );
+      expect(wire?.["session-id"]).toBe("same-session");
+    }
+  },
+);
+
+it("shows Claude request metadata without retaining the system or message text", async () => {
+  const fixture = await createOAuthRequestFixture(
+    "claude",
+    async () => Response.json({ ok: true }),
+    Date.now,
+  );
+  const deviceId =
+    "2222222222222222222222222222222222222222222222222222222222222222";
+  const response = await fixture.host.harness.behavior.fetchHttp(
+    "POST",
+    "/v1/messages",
+    {
+      headers: {
+        "content-type": "application/json",
+        "x-bb-account-pool-token": fixture.key,
+        "x-app": "cli",
+        "user-agent":
+          "claude-cli/2.1.312 (external, sdk-ts, agent-sdk/0.3.318)",
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        system: [
+          {
+            type: "text",
+            text: "x-anthropic-billing-header: cc_entrypoint=sdk-ts; private system text",
+          },
+        ],
+        messages: [{ role: "user", content: "private message" }],
+        metadata: { user_id: JSON.stringify({ device_id: deviceId }) },
+      }),
+    },
+  );
+  expect(response.status).toBe(200);
+  await response.text();
+  const sample = await fixture.host.harness.behavior.callRpc(
+    "request.latest",
+    "claude",
+  );
+  expect(sample).toMatchObject({
+    values: {
+      "x-app": "cli",
+      "system: cc_entrypoint": "sdk-ts",
+      "metadata.user_id": expect.stringContaining('"device_id":"…22222222"'),
+    },
+  });
+  const serialized = JSON.stringify(sample);
+  for (const hidden of [
+    deviceId,
+    "private system text",
+    "private message",
+    "oauth-old",
+  ])
+    expect(serialized).not.toContain(hidden);
+});
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve = () => {};
