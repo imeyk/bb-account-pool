@@ -1,328 +1,51 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e40bda56-54a4-47f8-a417-6bbadf2e5b40">
-    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/4d9d02fb-c179-449b-a38a-041955143232">
-    <img alt="bb" src="https://github.com/user-attachments/assets/4d9d02fb-c179-449b-a38a-041955143232" width="128">
-  </picture>
-</p>
+# Account Pooler (Fork)
 
-# bb
+Choose which Claude Code, Codex or Antigravity account handles a conversation in bb. Pick an account from the model menu, or let the pool choose one based on its available quota. Each account can have its own outbound proxy.
 
-[![npm version](https://img.shields.io/npm/v/bb-app.svg)](https://www.npmjs.com/package/bb-app)
-[![Join Discord](https://img.shields.io/badge/Discord-Join%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/kvBU6tJhcJ)
+The plugin lives in [plugins/account-pool](plugins/account-pool). This is a full fork of [bb 0.51.0](https://github.com/get-bb/bb/tree/desktop-v0.51.0), including the core and provider changes required for account selection, native Antigravity routing and optional client-branding removal.
 
-bb is an agentic IDE that builds itself. It can control, customize, and automate
-itself, laying the groundwork for your own software factory.
+## Use the pool
 
-Every surface — the desktop app, web app, CLI, and HTTP API — is a first-class
-way to drive bb. Work runs in threads you can follow live, steer at any point,
-or hand off to another agent.
+1. In a bb instance running this fork, open **Settings → Plugins → Account Pooler (Fork)**, enable the plugin and the desired provider, and add an account. Antigravity uses a separate Google sign-in
+2. In a thread, open the provider and model menu, then **Аккаунт**. Pick an account for the next request or select **Авто**. Choosing an account from another provider switches the model list and continues the conversation in a new thread when needed. **+ → Аккаунт** also opens the picker
+3. To change how **Авто** chooses an account, open **Advanced → Режим ротации** in the plugin settings. The default prefers the eligible account with the lowest known weekly usage for a new conversation. Existing conversations keep their account while it remains available
 
-> [!NOTE]
-> bb is in active development. Core architecture is stable, but workflows
-> and surfaces are still evolving.
+## Per-account proxies
 
-<p align="center">
-  <img alt="bb desktop app showing a code review thread, dispatch panel, and task board" src="assets/app-screenshot.png" width="800">
-</p>
+Open the account's menu and choose **Set proxy…** to configure an HTTP, HTTPS or SOCKS5 proxy. Use **Проверить соединение** to test the saved address or a replacement before saving. The settings page shows the exit IP and country observed through that proxy. The account picker shows the same country's flag.
 
-## Use bb
+If the connection drops before a response starts, the pool can retry twice through the same proxied account. If the proxy stays down, the request fails without falling back to a direct connection. Once streaming has started, an interruption is reported to the client.
 
-### Download the desktop app
+See the [routing and CLI guide](plugins/account-pool/skills/account-pool/references/accounts-and-routing.md) for sign-in, account priorities, quota windows and proxy commands.
 
-The recommended way to start using bb is the desktop app:
+## Antigravity
 
-**[Download the latest desktop app](https://github.com/get-bb/bb/releases/tag/desktop-latest)**
+Install the native Antigravity CLI (`agy`) on each machine that runs the agent. Account Pooler routes the native agent through its gateway using the chosen Google account. An existing CloudCode project is required; AICode-only accounts and project onboarding are not supported.
 
-The desktop app supports macOS on Apple Silicon (arm64). The Linux x64 AppImage
-and the Windows x64 installer are alpha: expect problems, and please report
-them. Intel Mac users should run bb with `npx` instead. Native Windows needs
-[Git for Windows](https://git-scm.com/download/win), which bb uses for Git and
-for environment setup scripts. You can also run bb inside
-[WSL2 (Windows Subsystem for Linux)](https://learn.microsoft.com/windows/wsl/install):
-install WSL2 first, then run the `npx` command below from your WSL2 (Linux)
-shell.
+Settings show remaining quota in a compact table for Gemini and Claude/GPT, each with five-hour and weekly windows. Reset times appear in percentage tooltips and account details. The chat account picker shows consumed percentages for the same windows. Missing quota data remains unknown. Quotas refresh automatically or through `bb pool account refresh <id>`.
 
-Early adopters can install
-**[bb Nightly](https://github.com/get-bb/bb/releases/tag/desktop-nightly)**
-alongside the stable desktop app. It has a separate application identity,
-yellow icon, and auto-update feed.
+## Run from source
 
-### Or run it anywhere with npx
+Use Node.js 22.19 or newer and the repository's pinned pnpm 9.15. Run these commands from a machine with Git and Corepack:
 
-```bash
-npx bb-app@latest
-```
-
-Then open `http://localhost:38886`.
-
-To control bb from outside bb with the `bb` CLI, open **Settings → General →
-Command line** and choose **Install**. See
-[The bb Command On PATH](./docs/configuration.md#the-bb-command-on-path).
-
-To run the newest automated build instead:
-
-```bash
-npx bb-app@nightly
-```
-
-npm 12 and later block dependency install scripts by default. bb needs those
-scripts to build its native add-ons. If your npm version is 12 or later, allow
-the scripts for the install:
-
-```bash
-npx --allow-scripts=better-sqlite3,node-pty,@parcel/watcher bb-app@latest
-```
-
-Or set the policy once for all global installs:
-
-```bash
-npm config set allow-scripts=better-sqlite3,node-pty,@parcel/watcher --location=user
-```
-
-bb uses the provider CLI you already have authenticated.
-
-For install requirements, provider setup, configuration, and package-focused
-docs, start with
-[`packages/bb-app`](./packages/bb-app/README.md).
-
-### Telemetry
-
-Production runs (the desktop app, `npx bb-app`, and `pnpm start` checkouts) send
-anonymous usage telemetry (app starts, thread creation counts, user message
-counts, and plugin installs) to help us understand adoption. Each event carries
-the app version, how bb was installed (desktop, npm, or source checkout), and
-the OS release, CPU architecture, and Node version. Source checkouts report whether
-`origin` points to `github.com/get-bb/bb`, another repository, or is unavailable.
-Telemetry never includes Git commit hashes or remote URLs. Identification is a random per-install
-id stored in your data dir — no user, host, project, workspace, or message
-content is ever attached. Plugin install events name only public plugins
-(bundled plugins and `bb-community` marketplace entries); installs from a local
-path, a private git or npm source, or a third-party marketplace report no name. Development runs (`pnpm dev`, `pnpm start:worktree`) never send. Opt out any run with
-`BB_TELEMETRY=false`. See
-[`apps/server/src/services/system/telemetry.ts`](./apps/server/src/services/system/telemetry.ts).
-
-## Development
-
-A source checkout needs Node.js 22.19 or newer and pnpm 9.15.0 on your `PATH`.
-The repository's scripts and Turbo call `pnpm` directly, so running
-`corepack pnpm` without `corepack enable` fails with Turbo's "Unable to find
-package manager binary" error. Install dependencies once per checkout:
-
-```bash
-corepack enable
-pnpm install
-```
-
-Use the development loop when working on bb itself:
-
-```bash
+```sh
+git clone --depth 1 --branch account-pool https://github.com/imeyk/bb-account-pool.git
+cd bb-account-pool
+corepack enable pnpm
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-That starts the Vite app and proxies API and WebSocket traffic to a separate
-dev server. The launcher prints the actual ports at startup. Each checkout gets
-a data directory under
-`~/.bb-dev/<checkout-instance>/` and deterministic high ports derived from the
-checkout path. The checkout instance id is the sanitized path to the checkout,
-relative to your home directory, plus a short hash suffix. Separate worktrees
-can run alongside each other and the packaged `npx bb-app@latest` instance.
+Open the URL printed by the launcher. This starts a development instance with its own bb data directory and account settings.
 
-To test the production bundle and serving path without switching to production
-data or ports, use:
+To check the plugin and build its bundled runtime, run from the repository root:
 
-```bash
-pnpm start:worktree
+```sh
+pnpm exec turbo run typecheck test prepare:bundled --filter=bb-plugin-account-pool
 ```
 
-This builds the same optimized frontend and runtime artifacts as `pnpm start`,
-then serves the app from the BB server on the checkout-specific dev server port.
-It keeps the normal checkout-specific dev data directory and host-daemon port.
-There is no Vite dev server or hot reload in this mode; rerun the command after
-source changes. As with `pnpm dev`, worktree starts do not send telemetry.
+The build output is `plugins/account-pool/.bundled-runtime/`. The plugin uses bb's workspace SDK, shared UI and build tools.
 
-For the Electron desktop shell, keep `pnpm dev` running and start the desktop
-package in a second terminal:
+## License
 
-```bash
-pnpm exec turbo run dev --filter=@bb/desktop
-```
-
-The desktop shell connects to this checkout's running dev app. Stop each command
-with Ctrl-C in its terminal.
-
-To use the dev app from another machine over Tailscale, start it with the
-Tailscale browser origin configured:
-
-```bash
-BB_APP_URL=https://<machine>.<tailnet>.ts.net pnpm dev
-```
-
-Note the printed app port, then publish the loopback Vite listener in another
-terminal:
-
-```bash
-tailscale serve --bg --https=443 http://127.0.0.1:<app-port>
-```
-
-Then open `https://<machine>.<tailnet>.ts.net`. Source dev binds both the Vite
-app and main server to loopback by default; Vite continues to proxy API and
-WebSocket traffic.
-
-For direct access at `http://<tailscale-ip>:<app-port>` instead, run:
-
-```bash
-pnpm dev:remote
-```
-
-This binds the Vite app and main server to all IPv4 interfaces. The remote
-browser must be able to reach both the printed app and server ports for realtime
-updates. The server API is unauthenticated and permits command execution and
-file reads, so use this only behind a trusted network boundary and restrict the
-ports to Tailscale traffic with the host firewall when the LAN is not trusted.
-
-To access the production-style worktree server directly from another machine,
-run:
-
-```bash
-pnpm start:worktree-remote
-```
-
-This uses the same checkout-specific data directory and ports as
-`pnpm start:worktree`, but binds its single server listener to all IPv4
-interfaces. The server API is unauthenticated and permits command execution and
-file reads, so use it only behind a trusted network boundary and restrict the
-port to Tailscale traffic with the host firewall when the LAN is not trusted.
-
-To use the component storybook from another machine, run:
-
-```bash
-pnpm storybook
-```
-
-Ladle binds to all interfaces and configures its HMR WebSocket to use the
-browser's current host instead of `localhost`. Do not run `pnpm storybook` on an
-untrusted network.
-
-Development behavior is intentionally split:
-
-- the app hot reloads itself
-- the server does not hot reload
-- the host daemon does not hot reload
-
-When you want the server and host daemon to pick up the latest build output, use:
-
-```bash
-pnpm dev:restart
-pnpm dev:restart-server
-pnpm dev:restart-host-daemon
-```
-
-These rebuild first, then restart only the targeted stateful services.
-
-To run a production-mode build from a source checkout:
-
-```bash
-pnpm start
-```
-
-That builds only the app, server, and host-daemon runtime artifacts, then runs
-the launcher directly against those workspace outputs. Use the `bb-app`
-tarball smoke task when validating the published `npx bb-app@latest` package
-layout.
-
-```bash
-pnpm bb --help            # built CLI, targets the default/prod instance
-pnpm reset                # clear production state
-
-pnpm bb:dev --help        # source CLI, targets this checkout's dev instance
-pnpm reset:dev            # clear this checkout's dev state
-
-pnpm reset:all            # clear both production and dev states
-```
-
-These reset commands prompt for confirmation before deleting anything.
-
-## Repository Overview
-
-See [Repository overview](docs/repository-overview.md) for the monorepo package and app map.
-
-## System Overview
-
-See [System overview](docs/system-overview.md) for runtime architecture, data model, and component boundaries.
-
-## Further Reading
-
-- [Vision](docs/VISION.md)
-- [Platform support](docs/platform-support.md)
-- [Configuration](docs/configuration.md)
-- [Using bb on multiple devices](docs/multiple-devices.md)
-- [Worktrees and setup scripts](docs/worktrees.md)
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-
-## Troubleshooting
-
-### `Could not locate the bindings file`
-
-bb uses native add-ons, for example `better-sqlite3` and `@parcel/watcher`. npm
-downloads or builds those binaries in a package install script. If npm does not
-run install scripts, the binaries are absent. bb then stops at startup with this
-error:
-
-```
-Error: Could not locate the bindings file. Tried:
- → .../node_modules/better-sqlite3/build/better_sqlite3.node
-```
-
-There are two usual causes.
-
-The first cause is npm 12 or later. Since npm 12, npm blocks dependency install
-scripts by default and prints
-`npm warn install-scripts N packages had install scripts blocked`. Name bb's
-native add-ons in `--allow-scripts` to let this one command run their install
-scripts:
-
-```bash
-npx --allow-scripts=better-sqlite3,node-pty,@parcel/watcher bb-app@latest
-```
-
-For a permanent install with the same setting, use:
-
-```bash
-npm install -g --allow-scripts=better-sqlite3,node-pty,@parcel/watcher bb-app
-bb-app
-```
-
-To allow them for all global installs on this machine, run
-`npm config set allow-scripts=better-sqlite3,node-pty,@parcel/watcher --location=user`.
-npm 10 and 11 accept or ignore the flag, so it is safe on every supported Node.
-
-The second cause is `ignore-scripts=true` in your `~/.npmrc`. Set the
-`npm_config_ignore_scripts` environment variable to let this one command run its
-install scripts:
-
-```bash
-npm_config_ignore_scripts=false npx bb-app@latest
-```
-
-For a permanent install with the same setting, use:
-
-```bash
-npm_config_ignore_scripts=false npm install -g bb-app
-bb-app
-```
-
-The environment variable applies to that one command only. Keep
-`ignore-scripts=true` in your `~/.npmrc` if you want it for security.
-
-The same error has other causes. A Node.js major-version change after the
-install causes it. A copy of `node_modules` from a different operating system,
-CPU architecture, or libc variant also causes it. To recover, install the
-package again, or run `npm rebuild better-sqlite3`.
-
-## Acknowledgements
-
-<a href="https://blacksmith.sh"><img src="assets/blacksmith-ci.png" alt="CI powered by Blacksmith" width="400"></a>
+[MIT](LICENSE). The bundled country flags include their own [artwork license](plugins/account-pool/skills/account-pool/references/flag-artwork-license.txt).
