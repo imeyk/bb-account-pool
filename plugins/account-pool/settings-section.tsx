@@ -903,6 +903,13 @@ function AccountRow({
             )}
           </div>
         </button>
+        <Switch
+          className="relative shrink-0"
+          checked={account.enabled}
+          disabled={pending}
+          aria-label={`Use account ${account.label}`}
+          onCheckedChange={() => onAction("toggle")}
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -959,7 +966,7 @@ function AccountRow({
               onSelect={() => onAction("remove")}
             >
               <Icon name="Trash2" />
-              Remove
+              {account.kind === "oauth" ? "Sign out" : "Remove"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -2486,7 +2493,7 @@ export function AccountPoolSettings() {
         ) : null}
         {dialog?.kind === "remove" && selectedAccount !== null ? (
           <DialogFrame
-            title={`Remove ${selectedAccount.label}?`}
+            title={`${selectedAccount.kind === "oauth" ? "Sign out of" : "Remove"} ${selectedAccount.label}?`}
             footer={
               <>
                 <span className="flex-1" />
@@ -2505,14 +2512,17 @@ export function AccountPoolSettings() {
                     })
                   }
                 >
-                  Remove
+                  {selectedAccount.kind === "oauth" ? "Sign out" : "Remove"}
                 </Button>
               </>
             }
           >
             <p className="text-sm text-muted-foreground">
-              This deletes the account&apos;s secret file. Threads fall back to
-              their machine login when no other pooled account is available.
+              {selectedAccount.kind === "oauth"
+                ? "This removes the saved sign-in from the pool. Sign in again to add this account back."
+                : "This deletes the account's secret file."}{" "}
+              Threads fall back to their machine login when no other pooled
+              account is available.
             </p>
           </DialogFrame>
         ) : null}
@@ -2617,7 +2627,7 @@ function AccountDialog({
             className="text-destructive-text"
             onClick={() => act("remove")}
           >
-            Remove
+            {account.kind === "oauth" ? "Sign out" : "Remove"}
           </Button>
         </>
       }

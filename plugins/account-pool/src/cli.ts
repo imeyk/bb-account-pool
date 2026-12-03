@@ -619,7 +619,7 @@ export function registerPoolCli(
         }),
         "account remove": cliCommand({
           summary: "Remove an account and its secret token file",
-          aliases: ["account rm", "account delete"],
+          aliases: ["account rm", "account delete", "account logout"],
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
           run: async (input) => {

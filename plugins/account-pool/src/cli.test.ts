@@ -155,6 +155,21 @@ it("adds and reauthenticates Antigravity through the provider-aware CLI", async 
     expect(key.stderr).toContain(
       "Anthropic API keys require --provider claude",
     );
+    for (const [command, enabled] of [
+      ["disable", false],
+      ["enable", true],
+    ] as const) {
+      const changed = await runCli(["account", command, account.id, "--json"]);
+      expect(changed.exitCode, changed.stderr).toBe(0);
+      const listed = await runCli(["account", "list", "--json"]);
+      expect(JSON.parse(listed.stdout).accounts).toEqual([
+        expect.objectContaining({ id: account.id, enabled }),
+      ]);
+    }
+    const logout = await runCli(["account", "logout", account.id, "--json"]);
+    expect(logout.exitCode, logout.stderr).toBe(0);
+    const afterLogout = await runCli(["account", "list", "--json"]);
+    expect(JSON.parse(afterLogout.stdout).accounts).toEqual([]);
   } finally {
     await host.harness.lifecycle.dispose();
     await rm(dataDir, { recursive: true, force: true });

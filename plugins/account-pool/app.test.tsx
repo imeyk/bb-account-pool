@@ -791,6 +791,43 @@ describe("Account Pool settings", () => {
     },
   );
 
+  it.each(["claude", "codex", "antigravity"] as const)(
+    "toggles a %s account from its row without opening details",
+    async (provider) => {
+      const current = account({ provider });
+      const slot = render([current], {
+        "account.disable": () => {
+          current.enabled = false;
+          return current;
+        },
+        "account.enable": () => {
+          current.enabled = true;
+          return current;
+        },
+      });
+      const toggle = await slot.findByRole("switch", {
+        name: `Use account ${current.label}`,
+      });
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(toggle.getAttribute("aria-checked")).toBe("false"),
+      );
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(toggle.getAttribute("aria-checked")).toBe("true"),
+      );
+      expect(slot.rpcCalls).toContainEqual({
+        method: "account.disable",
+        input: { id: current.id },
+      });
+      expect(slot.rpcCalls).toContainEqual({
+        method: "account.enable",
+        input: { id: current.id },
+      });
+      expect(slot.queryByRole("dialog")).toBeNull();
+    },
+  );
+
   it("shows the public proxy address in account details and saves a replacement", async () => {
     const current = account({
       proxy: {
@@ -891,24 +928,49 @@ describe("Account Pool settings", () => {
     });
   });
 
-  it("confirms Remove before dispatching its RPC contract", async () => {
-    const slot = render([account()], {
-      "account.remove": () => ({ removed: true }),
-    });
-    fireEvent.pointerDown(
-      await slot.findByRole("button", { name: "person@example.com actions" }),
-    );
-    fireEvent.click(await slot.findByText("Remove"));
-    expect(await slot.findByText("Remove person@example.com?")).toBeTruthy();
-    expect(slot.rpcCalls.some((call) => call.method === "account.remove")).toBe(
-      false,
-    );
-    fireEvent.click(slot.getByRole("button", { name: "Remove" }));
-    expect(slot.rpcCalls).toContainEqual({
-      method: "account.remove",
-      input: { id: account().id },
-    });
-  });
+  it.each([
+    {
+      provider: "claude",
+      kind: "oauth",
+      action: "Sign out",
+      title: "Sign out of",
+    },
+    {
+      provider: "codex",
+      kind: "oauth",
+      action: "Sign out",
+      title: "Sign out of",
+    },
+    {
+      provider: "antigravity",
+      kind: "oauth",
+      action: "Sign out",
+      title: "Sign out of",
+    },
+    { provider: "claude", kind: "api-key", action: "Remove", title: "Remove" },
+  ] as const)(
+    "confirms $action for $provider $kind before removing credentials",
+    async ({ provider, kind, action, title }) => {
+      const slot = render([account({ provider, kind })], {
+        "account.remove": () => ({ removed: true }),
+      });
+      fireEvent.pointerDown(
+        await slot.findByRole("button", { name: "person@example.com actions" }),
+      );
+      fireEvent.click(await slot.findByText(action));
+      expect(
+        await slot.findByText(`${title} person@example.com?`),
+      ).toBeTruthy();
+      expect(
+        slot.rpcCalls.some((call) => call.method === "account.remove"),
+      ).toBe(false);
+      fireEvent.click(slot.getByRole("button", { name: action }));
+      expect(slot.rpcCalls).toContainEqual({
+        method: "account.remove",
+        input: { id: account().id },
+      });
+    },
+  );
 
   it("opens the correct provider sign-in flow from each Add account menu", async () => {
     const slot = render([], {
@@ -1062,20 +1124,27 @@ describe("Account Pool settings", () => {
     expect(slot.getByRole("button", { name: "Start again" })).toBeTruthy();
   });
 
-  it("persists provider routing from the section switch", async () => {
-    const slot = render([account()], {
-      "routing.set": () => ({ provider: "claude", enabled: false }),
-    });
-    fireEvent.click(
-      await slot.findByRole("switch", { name: "Route Claude threads" }),
-    );
-    await waitFor(() =>
-      expect(slot.rpcCalls).toContainEqual({
-        method: "routing.set",
-        input: { provider: "claude", enabled: false },
-      }),
-    );
-  });
+  it.each([
+    ["claude", "Claude"],
+    ["codex", "Codex"],
+    ["antigravity", "Antigravity"],
+  ] as const)(
+    "persists %s routing from the section switch",
+    async (provider, title) => {
+      const slot = render([account()], {
+        "routing.set": () => ({ provider, enabled: false }),
+      });
+      fireEvent.click(
+        await slot.findByRole("switch", { name: `Route ${title} threads` }),
+      );
+      await waitFor(() =>
+        expect(slot.rpcCalls).toContainEqual({
+          method: "routing.set",
+          input: { provider, enabled: false },
+        }),
+      );
+    },
+  );
 
   it("edits Advanced config fields and shows URL validation inline", async () => {
     const nextConfig = config({

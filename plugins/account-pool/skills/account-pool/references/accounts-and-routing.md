@@ -14,6 +14,7 @@ printf '%s\n' "$ANTHROPIC_API_KEY" | bb pool account add --provider claude --api
 bb pool account add --provider claude --api-key <key> [--label <text>] [--priority <n>]
 bb pool account list [--json]
 bb pool account remove <id>
+bb pool account logout <id>
 bb pool account enable <id>
 bb pool account disable <id>
 bb pool account priority <id> <n>
@@ -34,6 +35,14 @@ bb pool bypass <thread-id> [--off]
 Account rows show the public egress IP and country from Cloudflare via the saved proxy (`bb pool account proxy-exit <id>`). If lookup fails, the row shows the configured endpoint and reports the exit IP as unknown. When a request selects a proxied account, its retries stay on that account. A failed proxy or unreadable proxy file prevents delivery through another account for that request.
 
 In the account actions menu, open **Set proxy…** and select **Проверить соединение**. A blank field checks the saved address. Enter a replacement to check it before saving. `bb pool account proxy-check <id>` and its `--proxy-stdin` option perform the same check. HTTP status and elapsed time describe an unauthenticated HTTPS connection to the provider. A failed check exits with code 1.
+
+Each provider section has a routing switch. Each account row has a switch that
+temporarily excludes the account without removing its saved credentials.
+OAuth accounts offer **Sign out** in the actions menu and account details.
+After confirmation, this removes the account and its saved pool credentials.
+It does not revoke the Google, ChatGPT or Claude session outside the pool.
+API key accounts retain **Remove**. `bb pool account logout <id>` is an alias
+of `account remove` and performs the same local removal.
 
 Every command accepts `--json` and `--help`. `bb pool --help` lists the
 commands; `bb pool <command> --help` prints that command's arguments, options,
