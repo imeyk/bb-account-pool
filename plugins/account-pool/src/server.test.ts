@@ -8487,6 +8487,62 @@ it("stops fanning out across pooled accounts and backs off per provider on host-
   ]);
 });
 
+it("keeps its provider transport probe while rechecking an account above the quota threshold", async () => {
+  let now = 1_800_000_000_000;
+  let unreachable = true;
+  let requests = 0;
+  let usageChecks = 0;
+  const fixture = await createFixture({
+    upstreamUrl: "https://upstream.example",
+    source: "oauth",
+    options: {
+      now: () => now,
+      usageUrl: "https://upstream.example/usage",
+      claudeLogin: async () =>
+        claudeCredentials({ expiresAt: now + 3_600_000 }),
+      fetch: async (input) => {
+        if (new URL(String(input)).pathname === "/usage") {
+          usageChecks++;
+          return Response.json({
+            five_hour: { utilization: 99, resets_at: "4102444800" },
+          });
+        }
+        requests++;
+        if (unreachable) {
+          throw Object.assign(new Error("connect ETIMEDOUT"), {
+            code: "ETIMEDOUT",
+          });
+        }
+        return Response.json({ ok: true });
+      },
+    },
+  });
+  const send = () =>
+    fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      headers: authHeaders(fixture.key),
+      body: "{}",
+    });
+  const initial = await send();
+  expect(initial.status).toBe(502);
+  expect(initial.headers.get("retry-after")).toBe("2");
+  await initial.text();
+  expect(requests).toBe(1);
+  const initialUsageChecks = usageChecks;
+  expect(initialUsageChecks).toBeGreaterThan(0);
+
+  now += 30_000;
+  unreachable = false;
+  const recovered = await send();
+  expect(usageChecks).toBeGreaterThan(initialUsageChecks);
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toEqual({ ok: true });
+  expect(requests).toBe(2);
+  const followUp = await send();
+  expect(followUp.status).toBe(200);
+  await followUp.text();
+  expect(requests).toBe(3);
+});
+
 it("allows only one probe at a time after a provider transport backoff expires and recovers if the probe is canceled", async () => {
   let now = 2_000_000;
   let calls = 0;

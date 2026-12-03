@@ -565,6 +565,7 @@ export class AccountPoolHub {
         ? null
         : JSON.stringify([adapter.provider, hostId, parsed.parentAffinityId]);
     let transportProbe: TransportBackoff | null = null;
+    let transportAttemptStarted = false;
     try {
       signal.throwIfAborted();
       while (attempted.size < candidateIds.size) {
@@ -592,7 +593,7 @@ export class AccountPoolHub {
             }
           }
         }
-        if (selected && !requireProxy) {
+        if (selected && !requireProxy && !transportAttemptStarted) {
           const attempt = this.beginProviderTransportAttempt(adapter.provider);
           if (attempt.retryAfterSeconds !== null) {
             return adapter.errorResponse(
@@ -602,6 +603,7 @@ export class AccountPoolHub {
             );
           }
           transportProbe = attempt.probe;
+          transportAttemptStarted = true;
         }
         if (
           !usageRefreshed &&
