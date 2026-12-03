@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "bbVersion": "0.51.0",
   "upstreamCommit": "2f766f523f448b2e2167a5cf8370448e1ab93406",
-  "forkCommit": "74a400ddfaa2a8ad726a04c41f05e0f6a7c9c753",
+  "forkCommit": "8f9ed9249094682cc859301ca6bdd92aae2e67e6",
   "pluginVersion": "0.1.5",
   "components": [
     "server",
@@ -11,16 +11,16 @@
     "dist"
   ],
   "runtimeSha256": {
-    "server": "5059ff4a06099ce6f5164d5f49c974c11d2d481bfcaac7ba0ffe09615224c348",
+    "server": "380229f13d128872d6bd8536228d5c713d5f7b3e46edf5bbc3064cf53a86a2a0",
     "host-daemon": "f76e56fe8a1d49a06f2cb45c8a55e06c3fbdbd963c91643adc74c7c0467145b8",
     "app": "cdd6063d36490871a2d37d313cbb7b9ee44a5134b16f24cc4ba7c358acb3b317",
     "dist": "25d9956f02ef92fa59b93e42d2739dc0f627b172a67d84411d317f18150fa9ea"
   },
-  "acceptedAt": "2026-12-03T11:17:23.946504+00:00",
-  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/bb-app.tar.gz",
-  "artifactSha256": "eb38c0e89a55a5c6649648f8d3da5e801fc68b5957e17cd8f54f540be987074c",
+  "acceptedAt": "2026-12-03T11:26:08.504739+00:00",
+  "artifact": "/home/bb/.local/state/bb-full-fork/antigravity-project-8f9ed9249/bb-app.tar.gz",
+  "artifactSha256": "8c4447f95d11b68743fb08e86c13ffa9ba8b969fcff24be8c4889261f9e25b4d",
   "checks": {
-    "poolTests": 548,
+    "poolTests": 558,
     "coreTests": 38,
     "sdkTests": 104,
     "bootSmoke": true,
@@ -29,16 +29,17 @@
     "existingAccountsPreserved": true,
     "routingToggleVerified": true,
     "nativeGatewayFingerprintTests": true,
-    "googleSubscription": false
+    "googleSubscription": false,
+    "googleOAuth": true
   },
-  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/bb-app.tar.gz",
-  "dependenciesArtifactSha256": "eb38c0e89a55a5c6649648f8d3da5e801fc68b5957e17cd8f54f540be987074c",
+  "dependenciesArtifact": "/home/bb/.local/state/bb-full-fork/antigravity-project-8f9ed9249/bb-app.tar.gz",
+  "dependenciesArtifactSha256": "8c4447f95d11b68743fb08e86c13ffa9ba8b969fcff24be8c4889261f9e25b4d",
   "managedStateBackup": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/before-switch/bb-app-update.json",
   "nodeAbi": "137",
   "nodeVersion": "v24.22.1",
   "forkRef": "refs/heads/feature/antigravity-pool",
   "artifactIncludesProductionDependencies": true,
   "userApprovedProductionInstall": true,
-  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/deployment.json",
+  "deploymentReceipt": "/home/bb/.local/state/bb-full-fork/antigravity-project-8f9ed9249/deployment.json",
   "rollbackPackage": "/home/bb/.local/state/bb-full-fork/antigravity-74a400ddf/candidate"
 }
