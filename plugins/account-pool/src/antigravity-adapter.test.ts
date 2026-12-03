@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createAntigravityAdapter,
   antigravityQuotaFromUsage,
+  antigravityQuotaFromSummary,
 } from "./antigravity-adapter.js";
 import {
   accountPoolConfigSchema,
@@ -18,7 +19,12 @@ import {
 } from "./provider-adapter.js";
 import { AccountStore, QuotaStore, QUOTA_MIGRATIONS } from "./store.js";
 import { ANTIGRAVITY_USER_AGENT } from "./antigravity-protocol.js";
-import { ANTIGRAVITY_QUOTA_TTL_MS, isQuotaExhausted } from "./quota.js";
+import {
+  ANTIGRAVITY_QUOTA_TTL_MS,
+  isQuotaExhausted,
+  blockingResetAt,
+  isPastThreshold,
+} from "./quota.js";
 
 const account = accountSchema.parse({
   id: "11111111-1111-4111-8111-111111111111",
@@ -75,6 +81,233 @@ async function stores() {
 }
 
 describe("Antigravity native subscription boundary", () => {
+  it("reads authoritative weekly and five-hour buckets including a full unused quota", async () => {
+    const context = await stores();
+    const payload = {
+      groups: [
+        {
+          buckets: [
+            {
+              bucketId: "gemini-weekly",
+              window: "weekly",
+              remainingFraction: 0.95995,
+              resetTime: "2026-12-10T11:41:32Z",
+            },
+            {
+              bucketId: "gemini-5h",
+              window: "5h",
+              remainingFraction: 0.87282,
+              resetTime: "2026-12-03T16:41:32Z",
+            },
+          ],
+        },
+        {
+          buckets: [
+            { bucketId: "3p-weekly", window: "weekly", remainingFraction: 1 },
+            { bucketId: "3p-5h", window: "5h", remainingFraction: 1 },
+          ],
+        },
+      ],
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      expect(String(url)).toBe(
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+      );
+      expect(init?.method).toBe("POST");
+      expect(init?.redirect).toBe("error");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        project: "actual-project",
+      });
+      expect(new Headers(init?.headers).get("authorization")).toBe(
+        "Bearer synthetic-access",
+      );
+      return Response.json(payload);
+    });
+    expect(
+      await adapter.refreshUsage({
+        ...context,
+        freshSecret: async () => secret,
+        fetch,
+      }),
+    ).toEqual({ kind: "done" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const result = context.quotas.get(context.account.id);
+    expect(
+      result.familyWeekly["antigravity:quota:gemini-5h"]?.utilization,
+    ).toBeCloseTo(0.12718);
+    expect(
+      result.familyWeekly["antigravity:quota:gemini-weekly"]?.utilization,
+    ).toBeCloseTo(0.04005);
+    expect(result.familyWeekly["antigravity:quota:3p-weekly"]).toMatchObject({
+      utilization: 0,
+      resetAt: null,
+      observedAt: 10000,
+      source: "usage",
+    });
+    expect(result.familyWeekly["antigravity:quota:3p-5h"]?.utilization).toBe(0);
+  });
+
+  it("ignores malformed buckets individually and clears omitted summary observations", async () => {
+    const context = await stores();
+    const previous = antigravityQuotaFromSummary(
+      {
+        groups: [
+          {
+            buckets: [
+              {
+                bucketId: "gemini-weekly",
+                window: "weekly",
+                remainingFraction: 0,
+              },
+            ],
+          },
+        ],
+      },
+      context.quotas.get(context.account.id),
+      1000,
+    )!;
+    expect(isQuotaExhausted(previous, "antigravity:gemini-4-neon", 1001)).toBe(
+      true,
+    );
+    const next = antigravityQuotaFromSummary(
+      {
+        groups: [
+          null,
+          {
+            buckets: [
+              {
+                bucketId: "gemini-weekly",
+                window: "weekly",
+                remainingFraction: 2,
+              },
+              { bucketId: "gemini-5h", window: "5h" },
+              { bucketId: "3p-weekly", window: "weekly", remainingFraction: 1 },
+              { bucketId: "unsupported", window: "5h", remainingFraction: 0 },
+            ],
+          },
+        ],
+      },
+      previous,
+      2000,
+    )!;
+    expect(next.familyWeekly["antigravity:quota:gemini-weekly"]).toBeNull();
+    expect(next.familyWeekly["antigravity:quota:gemini-5h"]).toBeUndefined();
+    expect(Object.keys(next.familyWeekly)).not.toContain(
+      "antigravity:quota:unsupported",
+    );
+    expect(isQuotaExhausted(next, "antigravity:gemini-4-neon", 2001)).toBe(
+      false,
+    );
+    expect(antigravityQuotaFromSummary({ groups: [] }, next, 3000)).toBeNull();
+    expect(
+      antigravityQuotaFromSummary(
+        {
+          groups: [
+            {
+              buckets: [
+                { bucketId: "3p-weekly", window: "5h", remainingFraction: 0 },
+              ],
+            },
+          ],
+        },
+        next,
+        3000,
+      ),
+    ).toBeNull();
+  });
+
+  it("checks both group windows without blocking unrelated models or enforcing stale observations", async () => {
+    const context = await stores();
+    const observed = antigravityQuotaFromSummary(
+      {
+        groups: [
+          {
+            buckets: [
+              {
+                bucketId: "gemini-weekly",
+                window: "weekly",
+                remainingFraction: 0,
+                resetTime: "2026-12-10T00:00:00Z",
+              },
+              {
+                bucketId: "gemini-5h",
+                window: "5h",
+                resetTime: "2026-12-04T00:00:00Z",
+              },
+              { bucketId: "3p-5h", window: "5h", remainingFraction: 0.01 },
+            ],
+          },
+        ],
+      },
+      context.quotas.get(context.account.id),
+      1000,
+    )!;
+    expect(isQuotaExhausted(observed, "antigravity:gemini-4-neon", 1001)).toBe(
+      true,
+    );
+    expect(blockingResetAt(observed, "antigravity:gemini-4-neon", 1001)).toBe(
+      Date.parse("2026-12-10T00:00:00Z"),
+    );
+    expect(
+      isQuotaExhausted(observed, "antigravity:claude-opus-5-5", 1001),
+    ).toBe(false);
+    expect(isPastThreshold(observed, "antigravity:gpt-5", 0.98, 1001)).toBe(
+      true,
+    );
+    expect(isQuotaExhausted(observed, "antigravity:unknown-model", 1001)).toBe(
+      false,
+    );
+    expect(
+      isQuotaExhausted(
+        observed,
+        "antigravity:gemini-4-neon",
+        1000 + ANTIGRAVITY_QUOTA_TTL_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("falls back to measured model quotas when the summary endpoint is unsupported", async () => {
+    const context = await stores();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
+      String(url).endsWith(":retrieveUserQuotaSummary")
+        ? new Response(null, { status: 404 })
+        : Response.json({
+            models: { "gemini-pro": { quotaInfo: { remainingFraction: 0.4 } } },
+          }),
+    );
+    expect(
+      await adapter.refreshUsage({
+        ...context,
+        freshSecret: async () => secret,
+        fetch,
+      }),
+    ).toEqual({ kind: "done" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(String(fetch.mock.calls[1]![0])).toBe(
+      "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
+    );
+    expect(
+      context.quotas.get(context.account.id).familyWeekly[
+        "antigravity:gemini-pro"
+      ]?.utilization,
+    ).toBe(0.6);
+  });
+
+  it("does not issue fallback requests after quota rate limiting", async () => {
+    const context = await stores();
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(null, { status: 429, headers: { "retry-after": "5" } }),
+    );
+    expect(
+      await adapter.refreshUsage({
+        ...context,
+        freshSecret: async () => secret,
+        fetch,
+      }),
+    ).toEqual({ kind: "failed", retryAt: 15000 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it("does not enforce missing model observations from an older catalog indefinitely", async () => {
     const context = await stores();
     const initial = antigravityQuotaFromUsage(

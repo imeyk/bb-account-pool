@@ -157,8 +157,18 @@ inspect the full routing configuration and
 `bb pool config set <key> <value>` to update one value. The upstream URL keys
 are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
 
-Antigravity quotas are shown by exact model ID in Account Pooler settings and
-the CLI table. JSON carries them under `familyWeekly` as
+Antigravity checks the authoritative `retrieveUserQuotaSummary` endpoint using
+the saved account and proxy. Settings show remaining quota for Gemini and
+Claude/GPT, each with a five-hour and weekly window. Reset time is displayed
+only when Google reports it. `bb pool account refresh <id>` refreshes the same
+checker manually; the normal pool refresh loop updates it automatically.
+JSON stores the four buckets under `familyWeekly` as
+`antigravity:quota:gemini-5h`, `antigravity:quota:gemini-weekly`,
+`antigravity:quota:3p-5h` and `antigravity:quota:3p-weekly`.
+Values use utilization (consumed fraction), while the summary UI and CLI show
+the remaining percentage. A summary fraction of one means 100% remaining.
+When summary retrieval is unsupported, the checker falls back to observed
+per-model quota. JSON carries these under `familyWeekly` as
 `antigravity:<modelId>` with the observed reset time.
 This name does not imply a weekly limit. In weekly rotation mode, Antigravity
 prefers the lowest known usage for the requested model. A fully available

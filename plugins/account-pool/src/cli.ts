@@ -165,9 +165,14 @@ function formatAccounts(accounts: readonly AccountSummary[]): string {
             : `${account.proxy.scheme}://${account.proxy.host}`,
         formatLimitWindows(account.limitWindows),
         account.extraUsage?.status ?? "-",
-        ...families.map((family) =>
-          formatFamilyQuota(account.familyWeekly[family]),
-        ),
+        ...families.map((family) => {
+          const quota = account.familyWeekly[family];
+          return family.startsWith("antigravity:quota:") &&
+            quota != null &&
+            quota.utilization !== null
+            ? `${formatUtilization(1 - quota.utilization)} remaining ${formatReset(quota.resetAt)}`
+            : formatFamilyQuota(quota);
+        }),
         account.status,
       ].join("\t"),
     ),

@@ -17,6 +17,7 @@ import {
   ANTIGRAVITY_CLIENT_SECRET,
   ANTIGRAVITY_GENERATE_PATH,
   ANTIGRAVITY_MODELS_PATH,
+  ANTIGRAVITY_QUOTA_PATH,
   ANTIGRAVITY_TOKEN_URL,
   antigravityHeaders,
   antigravityDeadline,
@@ -48,6 +49,60 @@ const quotaPayloadSchema = z.object({
     }),
   ),
 });
+const summaryPayloadSchema = z.object({ groups: z.array(z.unknown()) });
+const summaryGroupSchema = z.object({ buckets: z.array(z.unknown()) });
+const summaryBucketSchema = z.object({
+  bucketId: z.enum(["gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"]),
+  window: z.enum(["weekly", "5h"]),
+  remainingFraction: z.number().finite().min(0).max(1).optional(),
+  resetTime: z.string().datetime({ offset: true }).optional(),
+});
+
+export function antigravityQuotaFromSummary(
+  payload: unknown,
+  previous: AccountQuota,
+  now: number,
+): AccountQuota | null {
+  const parsed = summaryPayloadSchema.safeParse(payload);
+  if (!parsed.success) return null;
+  const familyWeekly = unknownModelUsage(previous);
+  const observed = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const rawGroup of parsed.data.groups) {
+    const group = summaryGroupSchema.safeParse(rawGroup);
+    if (!group.success) continue;
+    for (const rawBucket of group.data.buckets) {
+      const parsedBucket = summaryBucketSchema.safeParse(rawBucket);
+      if (!parsedBucket.success) continue;
+      const bucket = parsedBucket.data;
+      if (!bucket.bucketId.endsWith(`-${bucket.window}`)) continue;
+      if (
+        bucket.remainingFraction === undefined &&
+        bucket.resetTime === undefined
+      )
+        continue;
+      const key = `antigravity:quota:${bucket.bucketId}`;
+      if (observed.has(key) || duplicates.has(key)) {
+        observed.delete(key);
+        duplicates.add(key);
+        familyWeekly[key] = null;
+        continue;
+      }
+      familyWeekly[key] = {
+        utilization: 1 - (bucket.remainingFraction ?? 0),
+        resetAt:
+          bucket.resetTime === undefined ? null : Date.parse(bucket.resetTime),
+        status: null,
+        observedAt: now,
+        source: "usage",
+      };
+      observed.add(key);
+    }
+  }
+  return observed.size === 0
+    ? null
+    : { ...previous, familyWeekly, observedAt: now, error: null };
+}
 
 function unknownModelUsage(
   previous: AccountQuota,
@@ -272,37 +327,56 @@ export function createAntigravityAdapter(
         return { kind: "failed", retryAt: null };
       try {
         return await antigravityDeadline<UsageRefreshResult>(async (signal) => {
-          const response = await context.fetch(
-            options.usageUrl ?? antigravityUrl(base, ANTIGRAVITY_MODELS_PATH),
-            {
+          const urls = options.usageUrl
+            ? [options.usageUrl]
+            : [
+                antigravityUrl(base, ANTIGRAVITY_QUOTA_PATH),
+                antigravityUrl(base, ANTIGRAVITY_MODELS_PATH),
+              ];
+          for (const [index, url] of urls.entries()) {
+            const response = await context.fetch(url, {
               method: "POST",
               redirect: "error",
               headers: antigravityHeaders(secret.accessToken),
               body: JSON.stringify({ project: project.data }),
               signal,
-            },
-          );
-          if (!response.ok)
-            return await failedUsageRefresh(response, context.now());
-          const payload: unknown = JSON.parse(
-            await antigravityText(response, signal),
-          );
-          const previous = context.quotas.get(context.account.id);
-          const quota = antigravityQuotaFromUsage(
-            payload,
-            previous,
-            context.now(),
-          );
-          if (quota === null) {
-            if (quotaPayloadSchema.safeParse(payload).success)
-              context.quotas.put({
-                ...previous,
-                familyWeekly: unknownModelUsage(previous),
-              });
-            return { kind: "failed", retryAt: null };
+            });
+            if (!response.ok) {
+              if (
+                index + 1 < urls.length &&
+                [404, 405, 501].includes(response.status)
+              ) {
+                await response.body?.cancel();
+                continue;
+              }
+              return await failedUsageRefresh(response, context.now());
+            }
+            const text = await antigravityText(response, signal);
+            let payload: unknown;
+            try {
+              payload = JSON.parse(text);
+            } catch {
+              continue;
+            }
+            const previous = context.quotas.get(context.account.id);
+            const quota =
+              antigravityQuotaFromSummary(payload, previous, context.now()) ??
+              antigravityQuotaFromUsage(payload, previous, context.now());
+            if (quota === null) {
+              if (
+                quotaPayloadSchema.safeParse(payload).success ||
+                summaryPayloadSchema.safeParse(payload).success
+              )
+                context.quotas.put({
+                  ...previous,
+                  familyWeekly: unknownModelUsage(previous),
+                });
+              continue;
+            }
+            context.quotas.put(quota);
+            return { kind: "done" } as const;
           }
-          context.quotas.put(quota);
-          return { kind: "done" } as const;
+          return { kind: "failed", retryAt: null };
         }, 10_000);
       } catch {
         return { kind: "failed", retryAt: null };

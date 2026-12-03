@@ -16,15 +16,50 @@ export function familyQuotaForRequest(
   family: ModelFamily | null,
   now: number,
 ): FamilyQuota | null {
-  const observed =
-    family === null ? null : (quota.familyWeekly[family] ?? null);
-  if (
-    family?.startsWith("antigravity:") &&
-    observed &&
-    now - observed.observedAt >= ANTIGRAVITY_QUOTA_TTL_MS
-  )
-    return null;
-  return observed;
+  return familyQuotasForRequest(quota, family, now).reduce<FamilyQuota | null>(
+    (selected, observed) => {
+      const severity = (value: FamilyQuota) =>
+        value.status?.toLowerCase() === "rejected"
+          ? Infinity
+          : (value.utilization ?? -1);
+      return selected === null || severity(observed) > severity(selected)
+        ? observed
+        : selected;
+    },
+    null,
+  );
+}
+
+function familyQuotasForRequest(
+  quota: Pick<AccountQuota, "familyWeekly">,
+  family: ModelFamily | null,
+  now: number,
+): FamilyQuota[] {
+  if (family === null) return [];
+  if (!family.startsWith("antigravity:")) {
+    const observed = quota.familyWeekly[family];
+    return observed ? [observed] : [];
+  }
+  const model = family.slice("antigravity:".length).toLowerCase();
+  const group = /^gemini(?:[-/]|$)/u.test(model)
+    ? "gemini"
+    : /^(?:claude|gpt)(?:[-/]|$)/u.test(model)
+      ? "3p"
+      : null;
+  const keys = [
+    family,
+    ...(group === null
+      ? []
+      : [`antigravity:quota:${group}-5h`, `antigravity:quota:${group}-weekly`]),
+  ];
+  return keys.flatMap((key) => {
+    const observed = quota.familyWeekly[key];
+    return observed &&
+      now - observed.observedAt < ANTIGRAVITY_QUOTA_TTL_MS &&
+      (observed.resetAt === null || observed.resetAt > now)
+      ? [observed]
+      : [];
+  });
 }
 const SCOPED_HEADER =
   /^anthropic-ratelimit-unified-7d_(.+)-(utilization|reset|status)$/u;
@@ -190,11 +225,7 @@ function quotaWindows(
   family: ModelFamily | null,
   now: number,
 ): QuotaWindow[] {
-  const familyQuota = familyQuotaForRequest(quota, family, now);
-  return [
-    ...quota.limitWindows,
-    ...(familyQuota === null ? [] : [familyQuota]),
-  ];
+  return [...quota.limitWindows, ...familyQuotasForRequest(quota, family, now)];
 }
 
 function isRefusedWindow(window: QuotaWindow, now: number): boolean {

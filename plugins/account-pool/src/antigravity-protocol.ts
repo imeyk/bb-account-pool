@@ -7,6 +7,7 @@ export const ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
 export const ANTIGRAVITY_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const ANTIGRAVITY_REDIRECT_URI = "http://localhost:51121/oauth-callback";
 export const ANTIGRAVITY_MODELS_PATH = "/v1internal:fetchAvailableModels";
+export const ANTIGRAVITY_QUOTA_PATH = "/v1internal:retrieveUserQuotaSummary";
 export const ANTIGRAVITY_GENERATE_PATH = "/v1internal:streamGenerateContent";
 export const ANTIGRAVITY_USER_AGENT =
   "antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64)";

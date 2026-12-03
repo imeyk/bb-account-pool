@@ -1244,6 +1244,51 @@ describe("Account Pool settings", () => {
     expect(slot.getByText("Opus 7 day")).toBeTruthy();
   });
 
+  it("shows the authoritative Antigravity summary with remaining percentages and resets", async () => {
+    const observed = {
+      utilization: 0,
+      resetAt: null,
+      status: null,
+      observedAt: Date.now(),
+      source: "usage" as const,
+    };
+    const slot = render([
+      account({
+        provider: "antigravity",
+        limitWindows: [],
+        familyWeekly: {
+          ...account().familyWeekly,
+          "antigravity:quota:gemini-5h": {
+            ...observed,
+            utilization: 0.12718,
+            resetAt: Date.now() + 3600000,
+          },
+          "antigravity:quota:gemini-weekly": {
+            ...observed,
+            utilization: 0.04005,
+            resetAt: Date.now() + 86400000,
+          },
+          "antigravity:quota:3p-5h": observed,
+          "antigravity:quota:3p-weekly": observed,
+        },
+      }),
+    ]);
+    const row = await slot.findByRole("button", {
+      name: "Open person@example.com",
+    });
+    expect(within(row).getByText("Gemini · 5 ч")).toBeTruthy();
+    expect(within(row).getByText("Gemini · 7 д")).toBeTruthy();
+    expect(within(row).getByText("87% осталось")).toBeTruthy();
+    expect(within(row).getByText("96% осталось")).toBeTruthy();
+    expect(within(row).getAllByText("100% осталось")).toHaveLength(2);
+    expect(within(row).getAllByText("Сброс не указан")).toHaveLength(2);
+    fireEvent.click(row);
+    const dialog = within(await slot.findByRole("dialog"));
+    expect(dialog.getByText("Claude/GPT · 5 ч")).toBeTruthy();
+    expect(dialog.getByText("Claude/GPT · 7 д")).toBeTruthy();
+    expect(dialog.getAllByText(/100% осталось/)).toHaveLength(2);
+  });
+
   it("shows separate Antigravity quotas for exact models", async () => {
     const observation = {
       utilization: 0.41,

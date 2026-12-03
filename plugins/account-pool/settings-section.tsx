@@ -638,6 +638,8 @@ type QuotaSlot = {
   label: string;
   utilization: number | null;
   status: string | null;
+  remaining?: boolean;
+  resetAt?: number | null;
 };
 
 const CLAUDE_WINDOW_LABELS = {
@@ -650,12 +652,32 @@ type DisplayWindow = {
   short: string;
   long: string;
   quota: FamilyQuota | null;
+  remaining?: boolean;
 };
 
 function displayWindows(account: AccountSummary): DisplayWindow[] {
   if (account.provider === "antigravity") {
+    const labels: Record<string, string> = {
+      "gemini-5h": "Gemini · 5 ч",
+      "gemini-weekly": "Gemini · 7 д",
+      "3p-5h": "Claude/GPT · 5 ч",
+      "3p-weekly": "Claude/GPT · 7 д",
+    };
+    const summary = Object.entries(labels).flatMap(([id, label]) => {
+      const key = `antigravity:quota:${id}`;
+      const quota = account.familyWeekly[key];
+      return quota == null
+        ? []
+        : [{ key, short: label, long: label, quota, remaining: true }];
+    });
+    if (summary.length > 0) return summary;
     return Object.entries(account.familyWeekly).flatMap(([key, quota]) => {
-      if (!key.startsWith(ANTIGRAVITY_MODEL_PREFIX) || quota == null) return [];
+      if (
+        !key.startsWith(ANTIGRAVITY_MODEL_PREFIX) ||
+        key.startsWith("antigravity:quota:") ||
+        quota == null
+      )
+        return [];
       const model = key.slice(ANTIGRAVITY_MODEL_PREFIX.length);
       return [{ key, short: model, long: model, quota }];
     });
@@ -687,6 +709,9 @@ function quotaSlots(account: AccountSummary): QuotaSlot[] {
     label: window.short,
     utilization: window.quota?.utilization ?? null,
     status: window.quota?.status ?? null,
+    ...(window.remaining
+      ? { remaining: true, resetAt: window.quota?.resetAt ?? null }
+      : {}),
   }));
   if (account.provider !== "claude")
     return windows.length === 0
@@ -744,8 +769,27 @@ function QuotaValue({
       <div
         className={cn("text-xs font-semibold", quotaToneClass(slot, threshold))}
       >
-        {percent(slot.utilization)}
+        {percent(
+          slot.remaining && slot.utilization !== null
+            ? 1 - slot.utilization
+            : slot.utilization,
+        )}
+        {slot.remaining ? " осталось" : ""}
       </div>
+      {slot.remaining && (
+        <div className="text-2xs text-muted-foreground">
+          {slot.resetAt == null ? (
+            "Сброс не указан"
+          ) : (
+            <time
+              dateTime={new Date(slot.resetAt).toISOString()}
+              title={new Date(slot.resetAt).toLocaleString()}
+            >
+              Сброс · {remainingQuotaTime(slot.resetAt, Date.now())}
+            </time>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1056,10 +1100,12 @@ function QuotaDetail({
   label,
   quota,
   threshold,
+  remaining = false,
 }: {
   label: string;
   quota: FamilyQuota | null;
   threshold: number;
+  remaining?: boolean;
 }) {
   const utilization = quota?.utilization ?? null;
   return (
@@ -1077,16 +1123,21 @@ function QuotaDetail({
                   : "bg-primary",
             )}
             style={{
-              width: `${Math.min(100, Math.max(0, (utilization ?? 0) * 100))}%`,
+              width: `${Math.min(100, Math.max(0, (remaining && utilization !== null ? 1 - utilization : (utilization ?? 0)) * 100))}%`,
             }}
           />
         </div>
         <div className="text-xs text-muted-foreground">
-          {percent(utilization)}
+          {percent(
+            remaining && utilization !== null ? 1 - utilization : utilization,
+          )}
+          {remaining ? " осталось" : ""}
           {quota?.resetAt === null || quota === null
             ? ""
             : ` · ${resetLabel(quota.resetAt)}`}{" "}
-          · other accounts preferred from {Math.round(threshold * 100)}%
+          {remaining
+            ? ""
+            : ` · other accounts preferred from ${Math.round(threshold * 100)}%`}
         </div>
       </div>
     </div>
@@ -2648,6 +2699,7 @@ function AccountDialog({
               label={window.long}
               quota={window.quota}
               threshold={threshold}
+              remaining={window.remaining}
             />
           ))
         )}
