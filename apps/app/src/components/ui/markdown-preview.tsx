@@ -1,5 +1,12 @@
 import { parseApplicationUrl } from "@bb/domain/application-url";
 import { openApplicationUrl } from "@/lib/application-url";
+import { useRecheckedLocalImageSrc } from "./markdown-local-image-recheck";
+import {
+  forgetMarkdownImageSize,
+  recallMarkdownImageSize,
+  rememberMarkdownImageSize,
+  type MarkdownImageSize,
+} from "./markdown-image-sizes";
 import {
   Children,
   cloneElement,
@@ -126,7 +133,6 @@ import {
   resolveMarkdownPiecesUnlessHtml,
   type MarkdownPieceRenderConfig,
 } from "./markdown-incremental-pieces.js";
-import { PAGE_CONTAINER_INSET_END_VARIABLE } from "./page-shell-content-style.js";
 import { normalizePromptBlockquoteBoundaries } from "./markdown-prompt-blockquote-boundaries.js";
 import { MarkdownMermaidDiagram } from "./markdown-mermaid-diagram.js";
 import type { PromptTextMention } from "@bb/domain";
@@ -168,6 +174,11 @@ export interface MarkdownThreadMentions {
   preserveSoftBreaks: boolean;
 }
 
+export const AUTHORED_MARKDOWN_THREAD_MENTIONS: MarkdownThreadMentions = {
+  mentions: [],
+  preserveSoftBreaks: false,
+};
+
 interface MarkdownAnchorProps
   extends ComponentPropsWithoutRef<"a">, ExtraProps {
   linkRouting?: MarkdownLinkRouting;
@@ -185,6 +196,7 @@ interface MarkdownRenderOptions {
   imagePolicy: MarkdownImagePolicy;
   imageSourceOffset: number;
   linkRouting: MarkdownLinkRouting | undefined;
+  localImageSources: ReadonlySet<string>;
   preferredTheme: Theme;
   rewriteLocalhostLinks: boolean;
   setExpandedImage: ExpandedMarkdownImageSetter;
@@ -195,10 +207,12 @@ interface BuildLocalAwareUrlTransformArgs {
   fallbackUrlTransform: UrlTransform | undefined;
   localFileRouting: MarkdownLocalFileLinkRouting | undefined;
   localImageRouting: MarkdownLocalImageRouting | undefined;
+  localImageSources: Set<string>;
 }
 
 interface MarkdownImageRendererArgs {
   alt: ComponentPropsWithoutRef<"img">["alt"];
+  isLocalImage: boolean;
   sourceOffset: number | undefined;
   imageAttributes: MarkdownImageRenderAttributes;
   setExpandedImage: ExpandedMarkdownImageSetter;
@@ -316,8 +330,7 @@ type MarkdownRehypePlugins = NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
 type MarkdownRemarkPlugins = NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
 
 const MARKDOWN_TABLE_BREAKOUT_LIMIT_VARIABLE = "--md-table-breakout-max";
-const MARKDOWN_PAGE_WIDTH = `(100cqw + var(${PAGE_CONTAINER_INSET_END_VARIABLE}, 0px))`;
-const MARKDOWN_TABLE_BREAKOUT_WIDTH = `max(100%, min(1100px, ${MARKDOWN_PAGE_WIDTH} - 2rem, var(${MARKDOWN_TABLE_BREAKOUT_LIMIT_VARIABLE}, ${MARKDOWN_PAGE_WIDTH})))`;
+const MARKDOWN_TABLE_BREAKOUT_WIDTH = `max(100%, min(1100px, 100cqw - 2rem, var(${MARKDOWN_TABLE_BREAKOUT_LIMIT_VARIABLE}, 100cqw)))`;
 const MARKDOWN_TABLE_BREAKOUT_START_MARGIN = `var(${MARKDOWN_TABLE_START_OFFSET_VARIABLE}, calc((100% - ${MARKDOWN_TABLE_BREAKOUT_WIDTH}) / 2))`;
 const MARKDOWN_CONTENT_WIDTH_VARIABLE = "--md-content-w";
 const MARKDOWN_SOURCE_COLOR_SCHEME_MEDIA_PATTERN =
@@ -332,6 +345,56 @@ function resolveRehypePlugins({
 }): MarkdownRehypePlugins {
   const base = MARKDOWN_PLAIN_REHYPE_PLUGINS;
   return rehypeKatex === null ? base : [...base, rehypeKatex];
+}
+
+const markdownRemarkPluginLists = new Map<string, MarkdownRemarkPlugins>();
+
+function resolveMarkdownRemarkPlugins({
+  breaks,
+  headingIds,
+  messageDirectives,
+  promptMentions,
+  threadMentions,
+}: {
+  breaks: boolean;
+  headingIds: boolean;
+  messageDirectives: boolean;
+  promptMentions: boolean;
+  threadMentions: boolean;
+}): MarkdownRemarkPlugins {
+  const key = [
+    breaks,
+    headingIds,
+    messageDirectives,
+    promptMentions,
+    threadMentions,
+  ].join();
+  const cached = markdownRemarkPluginLists.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const plugins: MarkdownRemarkPlugins = [
+    remarkGfm,
+    [remarkMath, { singleDollarTextMath: false }],
+    remarkInlineDollarMath,
+  ];
+  if (headingIds) {
+    plugins.push(remarkHeadingIds);
+  }
+  if (breaks) {
+    plugins.push(remarkBreaks);
+  }
+  if (threadMentions) {
+    plugins.push(remarkThreadMentions);
+  }
+  if (promptMentions) {
+    plugins.push(remarkPromptMentions);
+  }
+  if (messageDirectives) {
+    plugins.push(remarkDirective);
+  }
+  markdownRemarkPluginLists.set(key, plugins);
+  return plugins;
 }
 
 function areMarkdownAbsoluteLocalFileLinkRoutingsEqual({
@@ -489,6 +552,7 @@ function buildLocalAwareUrlTransform({
   fallbackUrlTransform,
   localFileRouting,
   localImageRouting,
+  localImageSources,
 }: BuildLocalAwareUrlTransformArgs): UrlTransform {
   return (value, key, node) => {
     if (key === "href" && localFileRouting !== undefined) {
@@ -512,10 +576,12 @@ function buildLocalAwareUrlTransform({
         localImageRouting.relativePaths,
       );
       if (localImage !== null) {
-        return localImageRouting.resolveSrc(
+        const src = localImageRouting.resolveSrc(
           localImage.link,
           localImage.sourceKind,
         );
+        localImageSources.add(src);
+        return src;
       }
     }
 
@@ -1110,25 +1176,71 @@ function MarkdownTableCell({ children, style }: MarkdownTableCellProps) {
   );
 }
 
+type ReservedMarkdownImageStyle = CSSProperties &
+  Record<"--markdown-image-width" | "--markdown-image-height", string>;
+
 function MarkdownRenderedImage({
   alt,
+  isLocalImage,
   sourceOffset,
   imageAttributes,
   setExpandedImage,
   src,
 }: MarkdownImageRendererArgs) {
   const openGallery = useContext(InlineImageGalleryContext);
-  const imageUrl = typeof src === "string" ? src : "";
+  const sourceUrl = typeof src === "string" ? src : "";
+  const imageUrl = useRecheckedLocalImageSrc(sourceUrl, isLocalImage);
+  const [learned, setLearned] = useState<{
+    src: string;
+    size: MarkdownImageSize | null;
+  } | null>(null);
+  const size =
+    learned?.src === sourceUrl
+      ? learned.size
+      : recallMarkdownImageSize(sourceUrl);
+  const reservedStyle: ReservedMarkdownImageStyle | null =
+    size === null ||
+    imageAttributes.width !== undefined ||
+    imageAttributes.height !== undefined ||
+    imageAttributes.style !== undefined
+      ? null
+      : {
+          "--markdown-image-width": String(size.width),
+          "--markdown-image-height": String(size.height),
+        };
   if (!imageUrl) return null;
   return (
     <img
       {...imageAttributes}
       src={imageUrl}
       alt={typeof alt === "string" ? alt : "Image"}
-      className="my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain"
+      className={cn(
+        "my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain",
+        reservedStyle !== null &&
+          "aspect-[var(--markdown-image-width)/var(--markdown-image-height)] [contain-intrinsic-size:calc(var(--markdown-image-width)*1px)_calc(var(--markdown-image-height)*1px)] [contain:size]",
+      )}
+      style={reservedStyle ?? imageAttributes.style}
       loading="lazy"
       data-markdown-image=""
       data-markdown-image-offset={sourceOffset}
+      onLoad={(event) => {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        if (naturalWidth === 0 || naturalHeight === 0) return;
+        rememberMarkdownImageSize(sourceUrl, {
+          width: naturalWidth,
+          height: naturalHeight,
+        });
+        if (size?.width !== naturalWidth || size.height !== naturalHeight) {
+          setLearned({
+            src: sourceUrl,
+            size: { width: naturalWidth, height: naturalHeight },
+          });
+        }
+      }}
+      onError={() => {
+        forgetMarkdownImageSize(sourceUrl);
+        if (size !== null) setLearned({ src: sourceUrl, size: null });
+      }}
       onClick={(event) => {
         if (openGallery) {
           openGallery(event.currentTarget);
@@ -1398,8 +1510,12 @@ function MarkdownImage({
   "data-markdown-image-offset": pieceOffset,
   ...imageAttributes
 }: MarkdownImageProps) {
-  const { imagePolicy, imageSourceOffset, setExpandedImage } =
-    useMarkdownRenderOptions();
+  const {
+    imagePolicy,
+    imageSourceOffset,
+    localImageSources,
+    setExpandedImage,
+  } = useMarkdownRenderOptions();
   if (imagePolicy === "alt-text") {
     return (
       <span data-markdown-image-fallback="">
@@ -1411,6 +1527,7 @@ function MarkdownImage({
   return (
     <MarkdownRenderedImage
       alt={alt}
+      isLocalImage={typeof src === "string" && localImageSources.has(src)}
       sourceOffset={
         sourceOffset === undefined
           ? undefined
@@ -1685,7 +1802,7 @@ function readMarkdownTableBreakoutLimit({
     return { kind: "set", value: `calc(${parentWidth + endRoom}px - 1rem)` };
   }
   const room = Math.min(Math.max(0, parentLeft - clipLeft), endRoom);
-  return { kind: "set", value: `${parentWidth + 2 * room}px` };
+  return { kind: "set", value: `calc(${parentWidth + 2 * room}px - 2rem)` };
 }
 
 function applyMarkdownTableBreakoutLimit({
@@ -1857,11 +1974,24 @@ function MarkdownPreviewComponent({
       }),
     [tableLayout, hasThreadMentions, hasPromptMentions, hasMessageDirectives],
   );
+  const { localImageSources, resolvedUrlTransform } = useMemo(() => {
+    const sources = new Set<string>();
+    return {
+      localImageSources: sources,
+      resolvedUrlTransform: buildLocalAwareUrlTransform({
+        fallbackUrlTransform: urlTransform,
+        localFileRouting,
+        localImageRouting,
+        localImageSources: sources,
+      }),
+    };
+  }, [localFileRouting, localImageRouting, urlTransform]);
   const markdownRenderOptions = useMemo<MarkdownRenderOptions>(
     () => ({
       imagePolicy,
       imageSourceOffset,
       linkRouting,
+      localImageSources,
       preferredTheme,
       rewriteLocalhostLinks,
       setExpandedImage,
@@ -1871,37 +2001,21 @@ function MarkdownPreviewComponent({
       imagePolicy,
       imageSourceOffset,
       linkRouting,
+      localImageSources,
       preferredTheme,
       rewriteLocalhostLinks,
       threadMentions,
     ],
   );
-  const baseRemarkPlugins = useMemo((): MarkdownRemarkPlugins => {
-    const plugins: MarkdownRemarkPlugins = [
-      remarkGfm,
-      [remarkMath, { singleDollarTextMath: false }],
-      remarkInlineDollarMath,
-    ];
-    if (headingAnchors) {
-      plugins.push(remarkHeadingIds);
-    }
-    if (
+  const baseRemarkPlugins = resolveMarkdownRemarkPlugins({
+    breaks:
       threadMentions?.preserveSoftBreaks === true ||
-      promptMentions !== undefined
-    ) {
-      plugins.push(remarkBreaks);
-    }
-    if (threadMentions !== undefined) {
-      plugins.push(remarkThreadMentions);
-    }
-    if (promptMentions !== undefined) {
-      plugins.push(remarkPromptMentions);
-    }
-    if (hasMessageDirectives) {
-      plugins.push(remarkDirective);
-    }
-    return plugins;
-  }, [headingAnchors, threadMentions, promptMentions, hasMessageDirectives]);
+      promptMentions !== undefined,
+    headingIds: headingAnchors,
+    messageDirectives: hasMessageDirectives,
+    promptMentions: promptMentions !== undefined,
+    threadMentions: threadMentions !== undefined,
+  });
   const codeFenceRegistry = useCodeFenceLanguages();
   const remarkPlugins = useMemo((): MarkdownRemarkPlugins => {
     const plugins: MarkdownRemarkPlugins = [...baseRemarkPlugins];
@@ -1924,15 +2038,6 @@ function MarkdownPreviewComponent({
     }
     return plugins;
   }, [baseRemarkPlugins, messageDirectiveMounts, codeFenceRegistry]);
-  const resolvedUrlTransform = useMemo(
-    () =>
-      buildLocalAwareUrlTransform({
-        fallbackUrlTransform: urlTransform,
-        localFileRouting,
-        localImageRouting,
-      }),
-    [localFileRouting, localImageRouting, urlTransform],
-  );
 
   const rehypeKatex = useRehypeKatex(markdownMayContainMath(body));
   const rehypePlugins = useMemo(

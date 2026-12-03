@@ -65,14 +65,14 @@ vi.mock("@/hooks/mutations/thread-runtime-mutations", () => {
 vi.mock("@/components/thread/timeline", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/components/thread/timeline")>();
+  const { useSelectionAddToChat } =
+    await import("@/components/thread/SelectionAddToChatContext");
   return {
     ...actual,
     useThreadTimelineController: () => mocks.timeline,
     ThreadTimelineSurface: (props: Record<string, unknown>) => {
       mocks.surfaceProps.push(props);
-      const addToChat = props.onSelectionAddToChat as
-        | ((text: string) => void)
-        | undefined;
+      const addToChat = useSelectionAddToChat();
       return (
         <button type="button" onClick={() => addToChat?.("Quoted line")}>
           Add selection to chat
@@ -139,6 +139,9 @@ function screenElement(presentation: ThreadScreenPresentation) {
         environmentCheckout: undefined,
         environmentChrome: undefined,
         contextEnvironmentId: null,
+        focusRequest: null,
+        onCreateNewThreadInEnvironment: null,
+        onOpenThreadInfo: null,
         permissionPolicy: "snapshot",
       }}
       environment={null}
@@ -148,8 +151,11 @@ function screenElement(presentation: ThreadScreenPresentation) {
       thread={THREAD}
       timelineEnabled
       timelineHost={{
+        instanceMessageActions: [],
         environmentHostName: null,
-        includePluginMessageActions: false,
+        leadingContent: null,
+        messageActionSurface: "thread-view",
+        onTitleAction: null,
         unreadDividerAutoScroll: false,
         unreadDividerPlacement: null,
       }}
@@ -243,7 +249,7 @@ describe("ThreadScreen", () => {
     expect(mocks.surfaceProps.at(-1)!.showOngoingIndicator).toBe(false);
   });
 
-  it("quotes a timeline selection into the thread draft and focuses the composer", () => {
+  it("quotes a diff or file selection into the thread draft and focuses the composer", () => {
     renderScreen({ kind: "page" });
     const focusKeyBefore =
       mocks.promptAreaProps.at(-1)!.composerFocusRequestKey;
@@ -297,6 +303,39 @@ describe("ThreadScreen", () => {
       "The message being edited is no longer available.",
     );
     expect(latestSentMessageEdit()).toBeUndefined();
+  });
+
+  it("moves a changed edit into the composer when its message leaves the timeline", () => {
+    const draft = getPromptDraftAccessor({
+      kind: "thread",
+      projectId: THREAD.projectId,
+      threadId: THREAD.id,
+    });
+    draft.setDraft({
+      text: "newer composer text",
+      mentions: [],
+      attachments: [],
+    });
+    const view = renderScreen({ kind: "page" }, timelineWithRowIds(["msg_1"]));
+    startEditingMessage("msg_1");
+    act(() => {
+      latestSentMessageEdit()!.updateDraft((current) => ({
+        ...current,
+        text: "/compact keep it short",
+      }));
+    });
+
+    mocks.timeline = timelineWithRowIds(["msg_2"]);
+    view.rerender(screenElement({ kind: "page" }));
+
+    expect(latestSentMessageEdit()).toBeUndefined();
+    expect(draft.getCurrent().text).toBe(
+      "/compact keep it short\n\nnewer composer text",
+    );
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      "Your message edit is in the composer",
+      { description: "The message being edited is no longer available." },
+    );
   });
 
   it("discards a failed edit whose message left the timeline while it was submitting", async () => {

@@ -164,7 +164,12 @@ it("shows the weekly usage in the composer and saves the chosen Codex account", 
     {},
     {
       composer: {
-        scope: { kind: "thread", threadId: "one" },
+        scope: {
+          kind: "thread",
+          threadId: "one",
+          projectId: "project",
+          environmentId: null,
+        },
         selection: { providerId: "codex" },
       },
       sdk: {
@@ -253,7 +258,12 @@ it("hands an existing Codex draft to a Claude account and keeps the original cha
     {},
     {
       composer: {
-        scope: { kind: "thread", threadId: "source" },
+        scope: {
+          kind: "thread",
+          threadId: "source",
+          projectId: "project",
+          environmentId: null,
+        },
         selection: { providerId: "codex", model: "test-model" },
         text: "continue",
       },

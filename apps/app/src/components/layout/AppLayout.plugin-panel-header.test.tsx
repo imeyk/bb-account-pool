@@ -83,6 +83,7 @@ function mockPluginSlotSnapshot() {
       },
     ],
     fileOpeners: [],
+    messageActions: [],
     navPanels: [
       {
         pluginId: "helm-wiki",
@@ -95,8 +96,10 @@ function mockPluginSlotSnapshot() {
   };
 }
 
-vi.mock("@/lib/plugin-slots", () => ({
+vi.mock("@/lib/plugin-slots", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plugin-slots")>()),
   useBuiltinPluginIds: () => new Set<string>(),
+  useBbPluginIds: () => new Set<string>(),
   usePluginSlotKind: (kind: string) =>
     Reflect.get(mockPluginSlotSnapshot(), kind),
 }));

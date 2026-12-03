@@ -1,4 +1,4 @@
-Keep a Claude Code or Codex thread running when one account hits its limit. The Account Pooler puts every account you own behind a local hub and picks the account for each request.
+Keep Claude Code or Codex running when an account hits its limit. Account Pooler routes requests through your accounts using a local hub.
 
 ## What you get
 
@@ -10,11 +10,11 @@ Keep a Claude Code or Codex thread running when one account hits its limit. The 
 
 ## How it works
 
-The hub serves Anthropic Messages and OpenAI Responses endpoints. Routed providers report **Proxied** and receive a machine-scoped hub token. Accounts in error are skipped. Accounts below the switch threshold (default 98 percent) go first; accounts above it still serve until the provider refuses them. Claude extra usage and Codex credits come last, and conversations return when quota recovers. Accounts past the threshold are rechecked before fallback. Codex spending-control and explicit credit-depletion restrictions block routing even below the threshold. The pool does not enable extra usage, purchase credits, or change spending limits. Settings shows “Extra usage available” only for reported allowance, never current billing activity. Secrets stay on the server and tokens refresh in the background.
+The hub serves Anthropic Messages and OpenAI Responses endpoints. Routed providers report **Proxied** and receive a machine-scoped hub token. Accounts in error are skipped. Accounts below the switch threshold (default 98 percent) go first; accounts above it still serve until the provider refuses them. Claude extra usage and Codex credits come last, and conversations return when quota recovers. Accounts past the threshold are rechecked before fallback. Codex spending caps block credits but allow available plan windows. Explicit workspace hard stops block both. The pool does not enable extra usage, purchase credits, or change spending limits. Settings shows “Extra usage available” only for reported allowance, never current billing activity. Secrets stay on the server and tokens refresh in the background.
 
 The pool waits once on the same account for short temporary rate limits. Longer holds return Retry-After for pinned conversations while new conversations can advance. A model-family limit detours requests for that family without moving the session’s main pin or the provider cursor. Server, overload and connection errors retry a pinned account twice with backoff before failing over. The pool commits a new account after a successful response; failing everywhere keeps the old binding. The current account and pins survive hub restarts; pins expire after 30 idle minutes, and the 4,096 most recent are kept.
 
-Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. In the account menu, **Set proxy…** → **Проверить соединение** tests the saved or entered address. Use `bb pool account proxy-check <id> [--proxy-stdin]` from the CLI. Nested BB servers can use the parent pool.
+Each account can use its own HTTP(S) or SOCKS5 proxy for provider requests, sign-in, token refresh and usage. Test a saved or draft proxy in settings or with `bb pool account proxy-check <id> [--proxy-stdin]`. Nested BB servers can use the parent pool.
 
 Choose the rotation policy under **Advanced** → **Режим ротации** or with `bb pool rotation <weekly|sequential>`.
 
@@ -22,9 +22,7 @@ Open the composer’s + menu and select "Аккаунт". The menu groups pool a
 
 ## Requirements
 
-Accounts you own and are permitted to use this way.
-
-Experimental: routing, storage, and CLI may change.
+Use your own permitted accounts. Routing, storage, and CLI are experimental.
 
 ## For agents
 

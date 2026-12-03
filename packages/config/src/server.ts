@@ -21,11 +21,10 @@ import {
   BB_APP_URL_ENV,
   BB_APP_SURFACE_ENV,
   BB_APP_VERSION_ENV,
-  BB_CONNECT_GATE_KEYS_URL_ENV,
   BB_EXTERNAL_URL_ENV,
   BB_INHERITED_SKILLS_ROOTS_ENV,
   BB_MARKETPLACE_URL_ENV,
-  BB_POSTHOG_API_KEY_ENV,
+  BB_TELEMETRY_URL_ENV,
   BB_SERVER_BIND_HOST_ENV,
   BB_SERVER_LAUNCH_ID_ENV,
   BB_APP_UPDATE_MODE_ENV,
@@ -37,10 +36,9 @@ import {
   DEFAULT_BB_APP_URL,
   DEFAULT_BB_APP_SURFACE,
   DEFAULT_BB_APP_VERSION,
-  DEFAULT_BB_CONNECT_GATE_KEYS_URL,
   DEFAULT_BB_EXTERNAL_URL,
   DEFAULT_BB_MARKETPLACE_URL,
-  DEFAULT_BB_POSTHOG_API_KEY,
+  DEFAULT_BB_TELEMETRY_URL,
   DEFAULT_BB_SERVER_BIND_HOST,
   DEFAULT_BB_TELEMETRY,
   parseServerBindHost,
@@ -59,12 +57,11 @@ export interface ServerConfig
   BB_APP_URL: string;
   BB_APP_SURFACE: AppSurface;
   BB_APP_VERSION: string;
-  BB_CONNECT_GATE_KEYS_URL: string;
   BB_DEV_APP_PORT?: number;
   BB_EXTERNAL_URL: string;
   BB_HOST_DAEMON_PORT: number;
   BB_INHERITED_SKILLS_ROOTS: string[];
-  BB_POSTHOG_API_KEY: string;
+  BB_TELEMETRY_URL: string;
   BB_MARKETPLACE_URL: string;
   BB_SERVER_BIND_HOST: ServerBindHost;
   BB_SERVER_LAUNCH_ID?: string;
@@ -132,12 +129,6 @@ export function loadServerConfig(
       definition: BB_APP_VERSION_ENV,
       env: loader.env,
     }),
-    BB_CONNECT_GATE_KEYS_URL: readEnvVarWithDefault({
-      context: loader.context,
-      defaultValue: DEFAULT_BB_CONNECT_GATE_KEYS_URL,
-      definition: BB_CONNECT_GATE_KEYS_URL_ENV,
-      env: loader.env,
-    }),
     BB_EXTERNAL_URL: readEnvVarWithDefault({
       context: loader.context,
       defaultValue: DEFAULT_BB_EXTERNAL_URL,
@@ -162,10 +153,10 @@ export function loadServerConfig(
       definition: BB_MARKETPLACE_URL_ENV,
       env: loader.env,
     }),
-    BB_POSTHOG_API_KEY: readEnvVarWithDefault({
+    BB_TELEMETRY_URL: readEnvVarWithDefault({
       context: loader.context,
-      defaultValue: DEFAULT_BB_POSTHOG_API_KEY,
-      definition: BB_POSTHOG_API_KEY_ENV,
+      defaultValue: DEFAULT_BB_TELEMETRY_URL,
+      definition: BB_TELEMETRY_URL_ENV,
       env: loader.env,
     }),
     BB_SERVER_BIND_HOST: readEnvVarWithDefault({

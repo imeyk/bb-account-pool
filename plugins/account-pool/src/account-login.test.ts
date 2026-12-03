@@ -235,7 +235,7 @@ async function startPool(
   });
   const store = new AccountStore(
     host.bb.storage.kv,
-    path.join(dataDir, "plugins", "account-pool", "secrets", "accounts"),
+    path.join(host.bb.storage.experimental_directory(), "accounts"),
   );
   return { host, store };
 }
@@ -365,10 +365,7 @@ describe("Account Pooler logins", () => {
     });
     expect(requests.splice(0)).toEqual([["/usage", replacement]]);
     const proxyFile = path.join(
-      pool.host.bb.server.experimental_dataDir,
-      "plugins",
-      "account-pool",
-      "secrets",
+      pool.host.bb.storage.experimental_directory(),
       "accounts",
       `account-${account.id}.proxy.json`,
     );

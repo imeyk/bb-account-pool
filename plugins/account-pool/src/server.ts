@@ -45,6 +45,7 @@ import {
   AccountProxyUnreadableError,
   AccountStore,
   HubTokenStore,
+  moveAccountSecretFiles,
   PoolAffinityStore,
   QUOTA_MIGRATIONS,
   QuotaStore,
@@ -125,11 +126,18 @@ export function createAccountPoolPlugin(
       },
     };
     const secretDir = path.join(
-      bb.server.experimental_dataDir,
-      "plugins",
-      bb.pluginId,
-      "secrets",
+      bb.storage.experimental_directory(),
       "accounts",
+    );
+    await moveAccountSecretFiles(
+      path.join(
+        bb.server.experimental_dataDir,
+        "plugins",
+        bb.pluginId,
+        "secrets",
+        "accounts",
+      ),
+      secretDir,
     );
     const transport = createUpstreamTransport();
     const forgetProxy = (url: string) => {

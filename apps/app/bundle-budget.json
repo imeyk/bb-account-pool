@@ -187,7 +187,35 @@
     "rolldown matches the name in every module, so it also removed calls to",
     "unrelated functions named z in sonner, cmdk and d3-scale. The limits stay:",
     "10% over the new measurement would raise them, and the payload has 6.2%",
-    "brotli headroom."
+    "brotli headroom.",
+    "",
+    "On 2026-11-24 core contributions split with experimental_lazy, the",
+    "public SDK helper plugins use. Component modules live in",
+    "src/core-contributions/components/, and the src/core-contributions/components/*",
+    "split boundary keeps every one of them out of boot and both page journeys;",
+    "a pattern ending in /* matches the modules directly in that directory.",
+    "The rail outline moved out of ThreadPage (7.1 KB raw, 1.0 KB brotli), and",
+    "the ThreadPage limits dropped by that. The shared reveal rule, the lazy",
+    "helper and the core contribution registrations added 3.9 KB raw and",
+    "1.2 KB brotli to boot, within its limits, so the boot limits did not change.",
+    "",
+    "On 2026-12-01 the boot payload dropped from 428,920 to 419,163 bytes",
+    "brotli (1,708,056 to 1,668,548 raw). plugin-navigation-hooks read the",
+    "timeline pane's thread id from timeline-viewport, which also held the",
+    "scroll source and so put bottom-anchored-scroll-body and",
+    "scroll-position-keeper on boot; the scroll source moved to",
+    "timeline-viewport-scroll-source.tsx. The action-context binder built",
+    "the active composer's plugin handle inside active-composer.ts, and",
+    "plugin navigation converted initial prompts through",
+    "plugin-composer-handle.ts, which put the composer handle and its",
+    "draft actions on boot; each composer now registers its own handle",
+    "factory from active-composer-handle.ts, and initial prompts convert in",
+    "initial-prompt-seed.ts through the SDK's composer-draft-transforms.",
+    "Every page shell uses the scroll body and every page loads the plugin",
+    "runtime, so the code moved into the shared page chunks: ThreadPage",
+    "measures 507,873 brotli (+9,362), NewThreadPage 277,858 (+9,632) and",
+    "PluginFrontend 229,475 (+9,662); boot plus each page is within 0.4 KB",
+    "of before. The limits stay, leaving 2.3% boot brotli headroom."
   ],
   "maxBootBytes": 1722436,
   "maxBootBrotliBytes": 429151,
@@ -336,7 +364,15 @@
       "NewThreadPage",
       "PluginFrontend"
     ],
-    "src/views/RootComposeView.tsx": ["boot", "ThreadPage"]
+    "src/views/RootComposeView.tsx": ["boot", "ThreadPage"],
+    "src/components/ui/bottom-anchored-scroll-body.tsx": ["boot"],
+    "src/lib/active-composer-handle.ts": ["boot"],
+    "src/lib/plugin-composer-handle.ts": ["boot"],
+    "src/core-contributions/components/*": [
+      "boot",
+      "ThreadPage",
+      "NewThreadPage"
+    ]
   },
   "onDemandPackages": {
     "ansi-to-html": "src/components/thread/timeline/TerminalOutputBlock.tsx",
@@ -362,8 +398,8 @@
       ]
     },
     "ThreadPage": {
-      "maxBytes": 2428911,
-      "maxBrotliBytes": 699019,
+      "maxBytes": 2421641,
+      "maxBrotliBytes": 697995,
       "forbiddenPackages": [
         "@dnd-kit/accessibility",
         "@dnd-kit/core",

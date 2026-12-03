@@ -34,7 +34,7 @@ import {
 import {
   getFileNameFromPath,
   resolveRightPanelFileIconName,
-} from "./rightPanelFileVisuals";
+} from "@bb/shared-ui/right-panel-file-visuals";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -50,6 +50,7 @@ import {
   NewTabActions,
   type NewTabAction,
 } from "./NewTabActions";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 export interface NewTabFileSearchProps {
   projectId: string | undefined;
@@ -623,7 +624,7 @@ export function NewTabFileSearch({
         return;
       }
 
-      if (event.key === "Enter" && activeEntry) {
+      if (isNonImeKey(event, "Enter") && activeEntry) {
         event.preventDefault();
         if (activeEntry.kind === "action") {
           activeEntry.action.onSelect();

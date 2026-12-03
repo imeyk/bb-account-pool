@@ -12,7 +12,6 @@ import {
 } from "../../src/data/thread-run-state.js";
 import { createProject } from "../../src/data/projects.js";
 import { upsertHost } from "../../src/data/hosts.js";
-import { withWriteAfterFirstRead } from "../helpers/interleave.js";
 import { createMigratedConnection } from "../../src/testing.js";
 
 function setup() {
@@ -53,24 +52,25 @@ describe("writeThreadLifecycleStateInTransaction", () => {
       ],
       stop: { ackedAt: null, reason: "manual-stop", requestedAt: 5, sentAt: null },
     };
-    db.transaction((tx: DbTransaction) =>
+    const activated = db.transaction((tx: DbTransaction) =>
       writeThreadLifecycleStateInTransaction(tx, {
-        expectedStatus: "idle",
+        failureKind: null,
         next: { ...sent, status: "active" },
         previous: EMPTY,
-        threadId: thread.id,
+        thread,
       }),
     );
+    if (activated.kind !== "written") throw new Error("expected a write");
     expect(getThread(db, thread.id)?.status).toBe("active");
     expect(readThreadRunState(db, thread.id)).toEqual(sent);
     expect(listThreadIdsAwaitingTurnRequestAnswers(db)).toEqual([thread.id]);
 
     db.transaction((tx: DbTransaction) =>
       writeThreadLifecycleStateInTransaction(tx, {
-        expectedStatus: "active",
+        failureKind: null,
         next: { ...EMPTY, status: "idle" },
         previous: sent,
-        threadId: thread.id,
+        thread: activated.thread,
       }),
     );
     expect(readThreadRunState(db, thread.id)).toEqual(EMPTY);
@@ -93,17 +93,15 @@ describe("writeThreadLifecycleStateInTransaction", () => {
     });
 
     const result = db.transaction((tx: DbTransaction) => {
-      const interleaved = withWriteAfterFirstRead(tx, () => {
-        tx.update(threads)
-          .set({ status: "idle" })
-          .where(eq(threads.id, thread.id))
-          .run();
-      });
-      return writeThreadLifecycleStateInTransaction(interleaved, {
-        expectedStatus: "starting",
+      tx.update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, thread.id))
+        .run();
+      return writeThreadLifecycleStateInTransaction(tx, {
+        failureKind: null,
         next: { ...EMPTY, status: "active" },
         previous: EMPTY,
-        threadId: thread.id,
+        thread,
       });
     });
 
@@ -140,16 +138,17 @@ describe("writeThreadLifecycleStateInTransaction", () => {
         vi.setSystemTime(now);
         const result = db.transaction((tx: DbTransaction) =>
           writeThreadLifecycleStateInTransaction(tx, {
-            expectedStatus: testCase.from,
+            failureKind: null,
             next: { ...EMPTY, status: testCase.to },
             previous: EMPTY,
-            threadId: thread.id,
+            thread,
           }),
         );
         expect(result.kind).toBe("written");
         if (result.kind !== "written") continue;
         expect(result.statusChanged).toBe(true);
         expect(result.thread.status).toBe(testCase.to);
+        expect(result.thread.statusChangedAt).toBe(now);
         expect(result.thread.latestAttentionAt).toBe(
           testCase.attention ? now : thread.latestAttentionAt,
         );
